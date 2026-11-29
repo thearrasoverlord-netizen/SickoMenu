@@ -915,17 +915,30 @@ static bool HandleSickoUtilityCommand(PlayerControl* actor, const std::string& c
 
 static std::string GenerateSicko8BallAnswer(const std::string& question) {
 	static const std::vector<std::string> answers = {
-		"Claro que SI",
-		"Claro que No... :)",
-		"Definitivamente",
-		"Estoy ocupado, pregunta más rato w",
-		"¿Porque haces esa pregunta?",
-		"¿Es cierto?",
-		"Busque en internet, y si...",
-		"No lo se",
-		"Más rato respondo, no tengo tiempo",
-		"Es que alguien como tú hace esas preguntas..."
-	};
+	"Claro que SI",
+	"Claro que No... :)",
+	"Definitivamente",
+	"Estoy ocupado, pregunta más rato w",
+	"¿Porque haces esa pregunta?",
+	"¿Es cierto?",
+	"Busque en internet, y si...",
+	"No lo se",
+	"Más rato respondo, no tengo tiempo",
+	"Es que alguien como tú hace esas preguntas...",
+	"Si, pero no",
+	"Exactamente, no",
+	"Por supuesto :3",
+	"NO",
+	"*disimula diciendo no*",
+	"Pensando por unas buenas horas, si.",
+	"Mi instinto dice que si",
+	"Mi instinto dice que nope",
+	"No... Pero puede que no",
+	"La pregunta para rara que haces no?",
+	"Pues, si?",
+	"Como que no? Obvio que no",
+	"Como que no? Obvio que seh"
+};
 
 	// Stable FNV-1a hash: identical question text always selects the same answer.
 	uint64_t seed = 14695981039346656037ull;
