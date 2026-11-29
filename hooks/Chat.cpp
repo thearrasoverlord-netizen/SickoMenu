@@ -91,7 +91,7 @@ static bool IsSickoSocialCommand(const std::string& message) {
 	size_t end = message.find_first_of(" \t");
 	std::string command = strToLower(message.substr(0, end));
 	static const std::set<std::string> commands = {
-		"/startpoll", "/poll", "/cancelpoll", "/clearpolls", "/pollqueue", "/8ball", "/tl", "/rnd", "/selfinf", "/ai", "/subai"
+		"/startpoll", "/poll", "/cancelpoll", "/clearpolls", "/pollqueue", "/8ball", "/8br", "/tl", "/rnd", "/selfinf", "/ai", "/subai"
 	};
 	return commands.count(command) != 0;
 }
@@ -99,7 +99,8 @@ static bool IsSickoSocialCommand(const std::string& message) {
 static bool IsSicko8BallCommand(const std::string& message) {
 	if (message.empty() || message[0] != '/') return false;
 	size_t end = message.find_first_of(" \t");
-	return strToLower(message.substr(0, end)) == "/8ball";
+	const std::string command = strToLower(message.substr(0, end));
+	return command == "/8ball" || command == "/8br";
 }
 
 static void QueueSickoPollMessage(const std::string& message) {
@@ -913,7 +914,7 @@ static bool HandleSickoUtilityCommand(PlayerControl* actor, const std::string& c
 	return false;
 }
 
-static std::string GenerateSicko8BallAnswer(const std::string& question) {
+static std::string GenerateSicko8BallAnswer(const std::string& question, bool useQuestionSeed) {
 	static const std::vector<std::string> answers = {
 	"Claro que SI",
 	"Claro que No... :)",
@@ -939,6 +940,12 @@ static std::string GenerateSicko8BallAnswer(const std::string& question) {
 	"Como que no? Obvio que no",
 	"Como que no? Obvio que seh"
 };
+
+	if (!useQuestionSeed) {
+		static thread_local std::mt19937 randomEngine(std::random_device{}());
+		std::uniform_int_distribution<size_t> distribution(0, answers.size() - 1);
+		return answers[distribution(randomEngine)];
+	}
 
 	// Stable FNV-1a hash: identical question text always selects the same answer.
 	uint64_t seed = 14695981039346656037ull;
@@ -1248,13 +1255,13 @@ static bool HandleSickoSocialCommand(PlayerControl* actor, const std::string& me
 		return true;
 	}
 
-	if (command == "/8ball") {
+	if (command == "/8ball" || command == "/8br") {
 		if (actor == nullptr) return true;
 		auto playerData = GetPlayerData(actor);
 		const std::string playerName = playerData == nullptr ? "Jugador" :
 			SickoSanitizePollText(convert_from_string(NetworkedPlayerInfo_get_PlayerName(playerData, nullptr)));
 		const std::string question = rawArgs.empty() ? "(sin pregunta)" : SickoSanitizePollText(rawArgs);
-		const std::string answer = GenerateSicko8BallAnswer(question);
+		const std::string answer = GenerateSicko8BallAnswer(question, command == "/8ball");
 		const std::string publicMessage = std::format("- {} pregunta: {}\nLa bola magica dice: {}",
 			SickoShorten(playerName, 18), SickoShorten(question, 42), answer);
 		if (Game::pLocalPlayer != nullptr && *Game::pLocalPlayer != nullptr)
@@ -1920,7 +1927,7 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 				"/help", "/h", "/cmds", "/color", "/colour", "/sicko", "/r", "/rules", "/s", "/start", "/end",
 				"/kick", "/kickc", "/ban", "/banc",
 				"/warn", "/w", "/warnc", "/unwarn", "/uw", "/unwarnc", "/checkwarns", "/cw",
-				"/callmeeting", "/endmeeting", "/8ball", "/tl", "/rnd", "/selfinf",
+				"/callmeeting", "/endmeeting", "/8ball", "/8br", "/tl", "/rnd", "/selfinf",
 			};
 			std::string firstWordLower = strToLower(message.substr(0, message.find(' ')));
 			bool isRecognizedCommand = KNOWN_COMMAND_WORDS.count(firstWordLower) > 0;
@@ -2482,7 +2489,8 @@ void dChatController_SendFreeChat(ChatController* __this, MethodInfo* method) {
 
 		// /8ball is handled by the player who invokes it, so it works in public
 		// rooms even when that player is not the host.
-		if (chatTextLower == "/8ball" || chatTextLower.rfind("/8ball ", 0) == 0) {
+		if (chatTextLower == "/8ball" || chatTextLower.rfind("/8ball ", 0) == 0 ||
+			chatTextLower == "/8br" || chatTextLower.rfind("/8br ", 0) == 0) {
 			if (HandleSickoSocialCommand(*Game::pLocalPlayer, chatText)) return;
 		}
 
