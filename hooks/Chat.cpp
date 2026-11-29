@@ -913,9 +913,7 @@ static bool HandleSickoUtilityCommand(PlayerControl* actor, const std::string& c
 	return false;
 }
 
-static std::string GenerateSicko8BallAnswer() {
-	static std::mt19937 rng(static_cast<uint32_t>(
-		std::chrono::steady_clock::now().time_since_epoch().count()));
+static std::string GenerateSicko8BallAnswer(const std::string& question) {
 	static const std::vector<std::string> answers = {
 		"Claro que SI",
 		"Claro que No... :)",
@@ -928,8 +926,15 @@ static std::string GenerateSicko8BallAnswer() {
 		"Más rato respondo, no tengo tiempo",
 		"Es que alguien como tú hace esas preguntas..."
 	};
-	std::uniform_int_distribution<size_t> distribution(0, answers.size() - 1);
-	return answers[distribution(rng)];
+
+	// Stable FNV-1a hash: identical question text always selects the same answer.
+	uint64_t seed = 14695981039346656037ull;
+	for (unsigned char character : question) {
+		seed ^= character;
+		seed *= 1099511628211ull;
+	}
+
+	return answers[static_cast<size_t>(seed % answers.size())];
 }
 
 static void StartSickoAdminMemoryCommand(PlayerControl* actor, const std::string& rawArgs) {
@@ -1236,7 +1241,7 @@ static bool HandleSickoSocialCommand(PlayerControl* actor, const std::string& me
 		const std::string playerName = playerData == nullptr ? "Jugador" :
 			SickoSanitizePollText(convert_from_string(NetworkedPlayerInfo_get_PlayerName(playerData, nullptr)));
 		const std::string question = rawArgs.empty() ? "(sin pregunta)" : SickoSanitizePollText(rawArgs);
-		const std::string answer = GenerateSicko8BallAnswer();
+		const std::string answer = GenerateSicko8BallAnswer(question);
 		const std::string publicMessage = std::format("- {} pregunta: {}\nLa bola magica dice: {}",
 			SickoShorten(playerName, 18), SickoShorten(question, 42), answer);
 		if (Game::pLocalPlayer != nullptr && *Game::pLocalPlayer != nullptr)
