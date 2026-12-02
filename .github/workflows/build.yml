@@ -23,7 +23,7 @@ jobs:
           - name: Debug_Steam_x64
             platform: x64
             configuration: Debug
-            path: Debug
+            path: x64\Debug
 
     steps:
       - name: Checkout
@@ -43,8 +43,10 @@ jobs:
       - name: Package
         shell: cmd
         run: |
-          move /y "${{ matrix.path }}\\SickoMenu.dll" SickoMenu.dll
-          move /y "${{ matrix.path }}_Version\\version.dll" version.dll
+          if not exist "${{ matrix.path }}\\SickoMenu.dll" exit /b 1
+          if not exist "${{ matrix.path }}_Version\\version.dll" exit /b 1
+          copy /y "${{ matrix.path }}\\SickoMenu.dll" SickoMenu.dll
+          copy /y "${{ matrix.path }}_Version\\version.dll" version.dll
           tar -caf "${{ matrix.name }}.zip" SickoMenu.dll version.dll LICENSE
 
       - name: Upload artifact
@@ -53,8 +55,6 @@ jobs:
           name: ${{ matrix.name }}
           path: ${{ matrix.name }}.zip
 
-  # Manual runs build and upload artifacts only. Releases are created only
-  # when this workflow is triggered by a published GitHub Release.
   AutoRelease:
     if: github.event_name == 'release'
     runs-on: windows-2025
