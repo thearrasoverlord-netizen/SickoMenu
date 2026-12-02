@@ -24,6 +24,10 @@ jobs:
             platform: x86
             configuration: Debug
             path: Debug
+          - name: Debug_Steam_x64
+            platform: x64
+            configuration: Debug
+            path: Debug
 
     steps:
       - name: Checkout
@@ -73,3 +77,4 @@ jobs:
           generate_release_notes: true
           files: |
             Debug_Itch_x86/Debug_Itch_x86.zip
+            Debug_Steam_x64/Debug_Steam_x64.zip
