@@ -7,6 +7,7 @@
 #include "toasts.hpp"
 #include "console.hpp"
 #include <regex>
+#include <sstream>
 #include <cstdlib>
 
 static float copyNotificationTimer = 0.f;
