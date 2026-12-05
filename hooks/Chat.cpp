@@ -1483,8 +1483,15 @@ void dChatController_SendFreeChat(ChatController* __this, MethodInfo* method) {
 			return; //we don't want the chat to know we're using "aum"
 		}
 
-		if (IsHost() && chatText[0] == '/') {
-			if (HandleChatCommand(*Game::pLocalPlayer, chatText)) return;
+		if (chatText[0] == '/') {
+			std::string localCommand = strToLower(chatText.substr(0, chatText.find(' ')));
+			static const std::set<std::string> LOCAL_UTILITY_COMMANDS = {
+				"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai"
+			};
+			// Local utility commands run on every client; host-only moderation commands remain host-gated.
+			if (IsHost() || LOCAL_UTILITY_COMMANDS.count(localCommand) > 0) {
+				if (HandleChatCommand(*Game::pLocalPlayer, chatText)) return;
+			}
 		}
 
 		// Added as an extension to the "Whitelisted Players Only" feature and other commands
