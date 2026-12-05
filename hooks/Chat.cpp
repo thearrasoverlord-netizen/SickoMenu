@@ -2500,7 +2500,7 @@ void dChatController_SendFreeChat(ChatController* __this, MethodInfo* method) {
 		// Poll management is authoritative on the host. Non-host votes are sent
 		// through chat and processed by the host when they arrive.
 		if (IsHost() && chatText[0] == '/') {
-			size_t commandEnd = chatText.find_first_of(" \\t");
+			size_t commandEnd = chatText.find_first_of(" \t");
 			std::string command = strToLower(chatText.substr(0, commandEnd));
 			if (command == "/startpoll" || command == "/poll" ||
 				command == "/cancelpoll" || command == "/clearpolls" ||
