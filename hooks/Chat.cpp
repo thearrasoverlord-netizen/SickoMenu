@@ -1865,7 +1865,7 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 		// remote players to invoke /subai with the host's administrative credentials.
 		if (IsHost() && sourcePlayer != nullptr && sourcePlayer != *Game::pLocalPlayer &&
 			IsSickoSocialCommand(message)) {
-			const size_t commandEnd = message.find_first_of(" \\t");
+			const size_t commandEnd = message.find_first_of(" \t");
 			const std::string incomingCommand = strToLower(message.substr(0, commandEnd));
 			if (incomingCommand == "/subai") return;
 			HandleSickoSocialCommand(sourcePlayer, message);
