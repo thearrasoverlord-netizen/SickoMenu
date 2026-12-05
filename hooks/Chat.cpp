@@ -7,6 +7,7 @@
 #include "toasts.hpp"
 #include "console.hpp"
 #include <regex>
+#include <cstdlib>
 
 static float copyNotificationTimer = 0.f;
 static bool isTextCut = false;
@@ -361,6 +362,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	"/kick", "/kickc", "/ban", "/banc",
 	"/warn", "/warnc", "/unwarn", "/unwarnc", "/checkwarns",
 	"/callmeeting", "/endmeeting", "/start", "/end",
+	"/8ball", "/rnd", "/selfinf",
 	};
 
 	if (!KNOWN_COMMANDS.count(cmd) && cmd != "/preset") {
@@ -390,6 +392,51 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	auto localWarn = [&](const std::string& text) {
 		if (isLocal) ChatController_AddChatWarning(Game::HudManager.GetInstance()->fields.Chat, convert_to_string(text), NULL);
 		};
+
+	// TheSickMenu utility commands. These are deliberately local-only: remote players
+	// must not be able to make the host execute personal utility commands.
+	if (cmd == "/8ball" || cmd == "/rnd" || cmd == "/selfinf") {
+		if (!isLocal) return true;
+		if (cmd == "/8ball") {
+			if (rawArgs.empty()) {
+				localWarn("Usage: /8ball <question>");
+			}
+			else {
+				static const std::vector<std::string> answers = {
+					"It is certain.", "Without a doubt.", "Yes, definitely.",
+					"Most likely.", "Signs point to yes.", "Ask again later.",
+					"Cannot predict that right now.", "Don't count on it.",
+					"My sources say no.", "Very doubtful."
+				};
+				localWarn("<#8fd3ff><b>🎱 " + answers[(size_t)randi(0, (int)answers.size() - 1)] + "</b></color>");
+			}
+		}
+		else if (cmd == "/rnd") {
+			std::istringstream rangeStream(rawArgs);
+			int minValue = 0, maxValue = 0;
+			std::string extra;
+			if (!(rangeStream >> minValue >> maxValue) || (rangeStream >> extra) || minValue > maxValue ||
+				minValue < -1000000 || maxValue > 1000000) {
+				localWarn("Usage: /rnd <minimum> <maximum> (range: -1000000 to 1000000)");
+			}
+			else {
+				localWarn("<#8fd3ff><b>🎲 " + std::to_string(randi(minValue, maxValue)) + "</b></color>");
+			}
+		}
+		else if (cmd == "/selfinf") {
+			NetworkedPlayerInfo* playerData = GetPlayerData(actor);
+			if (playerData == NULL) {
+				localWarn("Player information is not available right now.");
+			}
+			else {
+				std::string playerName = convert_from_string(NetworkedPlayerInfo_get_PlayerName(playerData, NULL));
+				std::string status = playerData->fields.IsDead ? "Dead" : "Alive";
+				localWarn("<#8fd3ff><b>Player info</b></color>\nName: " + playerName +
+					"\nPlayer ID: " + std::to_string(actor->fields.PlayerId) + "\nStatus: " + status);
+			}
+		}
+		return true;
+	}
 
 	if (cmd == "/color" || cmd == "/colour") {
 		if (PlayerHasPermission(actor, "color")) {
