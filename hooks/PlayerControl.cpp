@@ -1320,8 +1320,12 @@ void dRenderer_set_enabled(Renderer* __this, bool value, MethodInfo* method)
                     Transform* root = app::Transform_GetRoot(rendererTrans, NULL); // docs say GetRoot never returns NULL, so no need to check it
                     for (auto player : GetAllPlayerControl())
                     {
+                        // The player list can contain null entries while a local/practice game is loading.
+                        // Check the pointer before passing it to GetPlayerData, which may dereference it.
+                        if (player == nullptr) continue;
+
                         auto playerInfo = GetPlayerData(player);
-                        if (player == nullptr || playerInfo == nullptr) break; //This happens sometimes during loading
+                        if (playerInfo == nullptr) break; //This happens sometimes during loading
 
                         if (playerInfo->fields.IsDead)
                         {
