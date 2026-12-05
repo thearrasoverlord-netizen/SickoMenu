@@ -10,6 +10,7 @@
 #include <sstream>
 #include <cstdlib>
 #include <iomanip>
+#include <cmath>
 
 static float copyNotificationTimer = 0.f;
 static bool isTextCut = false;
