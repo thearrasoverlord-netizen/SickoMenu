@@ -9,6 +9,7 @@
 #include <regex>
 #include <sstream>
 #include <cstdlib>
+#include <iomanip>
 
 static float copyNotificationTimer = 0.f;
 static bool isTextCut = false;
@@ -362,7 +363,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	"/kick", "/kickc", "/ban", "/banc",
 	"/warn", "/warnc", "/unwarn", "/unwarnc", "/checkwarns",
 	"/callmeeting", "/endmeeting", "/start", "/end",
-	"/8ball", "/rnd", "/selfinf",
+	"/8ball", "/8br", "/rnd", "/selfinf",
 	};
 
 	if (!KNOWN_COMMANDS.count(cmd) && cmd != "/preset") {
@@ -393,46 +394,128 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 		if (isLocal) ChatController_AddChatWarning(Game::HudManager.GetInstance()->fields.Chat, convert_to_string(text), NULL);
 		};
 
-	// TheSickMenu utility commands. These are deliberately local-only: remote players
-	// must not be able to make the host execute personal utility commands.
-	if (cmd == "/8ball" || cmd == "/rnd" || cmd == "/selfinf") {
+	// TheSickMenu local utility commands. Remote players cannot execute local utilities.
+	if (cmd == "/8ball" || cmd == "/8br" || cmd == "/rnd" || cmd == "/selfinf") {
 		if (!isLocal) return false;
-		if (cmd == "/8ball") {
-			if (rawArgs.empty()) {
-				localWarn("Usage: /8ball <question>");
+
+		auto parseQuoted = [&](const std::string& input, std::string& value) -> bool {
+			if (input.size() < 2 || input.front() != '"' || input.back() != '"') return false;
+			value = input.substr(1, input.size() - 2);
+			return !value.empty();
+		};
+
+		auto localPlayerName = [&]() -> std::string {
+			auto pd = GetPlayerData(actor);
+			return pd != NULL ? convert_from_string(NetworkedPlayerInfo_get_PlayerName(pd, NULL)) : "Player";
+		};
+
+		if (cmd == "/8ball" || cmd == "/8br") {
+			std::string question;
+			if (!parseQuoted(rawArgs, question)) {
+				localWarn("Usage: " + cmd + " \"Question\"");
 			}
 			else {
 				static const std::vector<std::string> answers = {
-					"It is certain.", "Without a doubt.", "Yes, definitely.",
-					"Most likely.", "Signs point to yes.", "Ask again later.",
-					"Cannot predict that right now.", "Don't count on it.",
-					"My sources say no.", "Very doubtful."
+					"Claro que SI",
+					"Claro que no...",
+					"¿No?",
+					"Lo dudo pero, si...",
+					"Busque en internet, y sí...",
+					"Si, pero modo subjetivo",
+					"N o p e",
+					"¿Sabes? No lo se...",
+					"Esa pregunta no tiene sentido",
+					"Pregunta otra vez wey",
+					"Si digo que si, es no",
+					"*finge diciendo que no*",
+					"*finge diciendo que si*",
+					"XDD si"
 				};
-				localWarn("<#8fd3ff><b>🎱 " + answers[(size_t)randi(0, (int)answers.size() - 1)] + "</b></color>");
+
+				size_t answerIndex = 0;
+				if (cmd == "/8ball") {
+					// FNV-1a makes the answer stable for the same exact question.
+					uint32_t hash = 2166136261u;
+					for (unsigned char ch : question) {
+						hash ^= ch;
+						hash *= 16777619u;
+					}
+					answerIndex = hash % answers.size();
+				}
+				else {
+					answerIndex = (size_t)randi(0, (int)answers.size() - 1);
+				}
+
+				localWarn(localPlayerName() + " pregunto: \"" + question +
+					"\"\nRespuesta bola magica: \"" + answers[answerIndex] + "\"");
 			}
 		}
 		else if (cmd == "/rnd") {
-			std::istringstream rangeStream(rawArgs);
-			int minValue = 0, maxValue = 0;
-			std::string extra;
-			if (!(rangeStream >> minValue >> maxValue) || (rangeStream >> extra) || minValue > maxValue ||
-				minValue < -1000000 || maxValue > 1000000) {
-				localWarn("Usage: /rnd <minimum> <maximum> (range: -1000000 to 1000000)");
+			size_t comma = rawArgs.find(',');
+			if (comma == std::string::npos) {
+				localWarn("Usage: /rnd <min>, <max> [true|false]");
 			}
 			else {
-				localWarn("<#8fd3ff><b>🎲 " + std::to_string(randi(minValue, maxValue)) + "</b></color>");
+				std::string minText = trim(rawArgs.substr(0, comma));
+				std::istringstream right(trim(rawArgs.substr(comma + 1)));
+				std::string maxText, decimalText, extra;
+				right >> maxText;
+				right >> decimalText;
+				right >> extra;
+				try {
+					size_t usedMin = 0, usedMax = 0;
+					double minValue = std::stod(minText, &usedMin);
+					double maxValue = std::stod(maxText, &usedMax);
+					bool decimal = false;
+					bool validFlag = decimalText.empty() || strToLower(decimalText) == "true" || strToLower(decimalText) == "false";
+					if (usedMin != minText.size() || usedMax != maxText.size() || !validFlag || !extra.empty() ||
+						minValue > maxValue || minValue < -1000000.0 || maxValue > 1000000.0) {
+						localWarn("Usage: /rnd <min>, <max> [true|false]");
+					}
+					else {
+						decimal = strToLower(decimalText) == "true";
+						double value = minValue + (maxValue - minValue) * ((double)std::rand() / (double)RAND_MAX);
+						std::ostringstream output;
+						if (decimal) {
+							output << std::fixed << std::setprecision(2) << value;
+							std::string formatted = output.str();
+							while (formatted.find('.') != std::string::npos && formatted.back() == '0') formatted.pop_back();
+							if (!formatted.empty() && formatted.back() == '.') formatted.pop_back();
+							localWarn(formatted);
+						}
+						else {
+							long long low = (long long)std::ceil(minValue);
+							long long high = (long long)std::floor(maxValue);
+							if (low > high) localWarn("The range contains no whole numbers.");
+							else localWarn(std::to_string(low + (long long)(std::rand() % (unsigned long long)(high - low + 1))));
+						}
+					}
+				}
+				catch (...) {
+					localWarn("Usage: /rnd <min>, <max> [true|false]");
+				}
 			}
 		}
 		else if (cmd == "/selfinf") {
-			NetworkedPlayerInfo* playerData = GetPlayerData(actor);
-			if (playerData == NULL) {
-				localWarn("Player information is not available right now.");
+			std::string requested = trim(rawArgs);
+			PlayerControl* target = actor;
+			if (!requested.empty() && strToLower(requested) != "self") {
+				target = ResolveTargetByName(strToLower(requested));
+			}
+			if (target == NULL) {
+				localWarn("Could not find exactly one matching player.");
 			}
 			else {
-				std::string playerName = convert_from_string(NetworkedPlayerInfo_get_PlayerName(playerData, NULL));
-				std::string status = playerData->fields.IsDead ? "Dead" : "Alive";
-				localWarn("<#8fd3ff><b>Player info</b></color>\nName: " + playerName +
-					"\nPlayer ID: " + std::to_string(actor->fields.PlayerId) + "\nStatus: " + status);
+				NetworkedPlayerInfo* playerData = GetPlayerData(target);
+				if (playerData == NULL) {
+					localWarn("Player information is not available right now.");
+				}
+				else {
+					std::string playerName = convert_from_string(NetworkedPlayerInfo_get_PlayerName(playerData, NULL));
+					std::string status = playerData->fields.IsDead ? "Dead" : "Alive";
+					localWarn("Player info\nName: " + playerName +
+						"\nPlayer ID: " + std::to_string(target->fields.PlayerId) + "\nStatus: " + status);
+				}
 			}
 		}
 		return true;
