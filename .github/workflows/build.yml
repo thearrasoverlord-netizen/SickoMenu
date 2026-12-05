@@ -2,10 +2,14 @@ name: Build Steam x64
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/restore-thesickmenu-commands-19.1
+  pull_request:
+    branches:
+      - main
   release:
     types: [published]
-  #push:
-    #branches: [ "main" ]
 
 jobs:
   build:
@@ -16,15 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Release_Steam_x64
-            platform: x64
-            configuration: Release
-            path: x64\\Release
-
           - name: Debug_Steam_x64
             platform: x64
             configuration: Debug
-            path: x64\\Debug
+            path: x64\Debug
 
     steps:
       - name: Checkout
@@ -44,8 +43,10 @@ jobs:
       - name: Package
         shell: cmd
         run: |
-          move /y "${{ matrix.path }}\\SickoMenu.dll" SickoMenu.dll
-          move /y "${{ matrix.path }}_Version\\version.dll" version.dll
+          if not exist "${{ matrix.path }}\\SickoMenu.dll" exit /b 1
+          if not exist "${{ matrix.path }}_Version\\version.dll" exit /b 1
+          copy /y "${{ matrix.path }}\\SickoMenu.dll" SickoMenu.dll
+          copy /y "${{ matrix.path }}_Version\\version.dll" version.dll
           tar -caf "${{ matrix.name }}.zip" SickoMenu.dll version.dll LICENSE
 
       - name: Upload artifact
@@ -55,6 +56,7 @@ jobs:
           path: ${{ matrix.name }}.zip
 
   AutoRelease:
+    if: github.event_name == 'release'
     runs-on: windows-2025
     needs: build
     permissions:
@@ -70,5 +72,4 @@ jobs:
           prerelease: false
           generate_release_notes: true
           files: |
-            Release_Steam_x64/Release_Steam_x64.zip
             Debug_Steam_x64/Debug_Steam_x64.zip
