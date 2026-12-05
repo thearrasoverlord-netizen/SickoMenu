@@ -342,7 +342,6 @@ static const Settings::ChatPreset* FindChatPresetByName(const std::string& lower
 }
 
 static bool HandleChatCommand(PlayerControl* actor, const std::string& message) {
-	if (!State.Mod_EnableModeration) return false;
 	if (message.empty() || message[0] != '/') return false;
 	bool isLocal = (actor == *Game::pLocalPlayer);
 
@@ -397,7 +396,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	// TheSickMenu utility commands. These are deliberately local-only: remote players
 	// must not be able to make the host execute personal utility commands.
 	if (cmd == "/8ball" || cmd == "/rnd" || cmd == "/selfinf") {
-		if (!isLocal) return true;
+		if (!isLocal) return false;
 		if (cmd == "/8ball") {
 			if (rawArgs.empty()) {
 				localWarn("Usage: /8ball <question>");
@@ -438,6 +437,8 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 		}
 		return true;
 	}
+
+	if (!State.Mod_EnableModeration) return true;
 
 	if (cmd == "/color" || cmd == "/colour") {
 		if (PlayerHasPermission(actor, "color")) {
@@ -703,7 +704,7 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 				"/help", "/h", "/cmds", "/color", "/colour", "/sicko", "/r", "/rules", "/s", "/start", "/end",
 				"/kick", "/kickc", "/ban", "/banc",
 				"/warn", "/w", "/warnc", "/unwarn", "/uw", "/unwarnc", "/checkwarns", "/cw",
-				"/callmeeting", "/endmeeting",
+				"/callmeeting", "/endmeeting", "/8ball", "/rnd", "/selfinf",
 			};
 			std::string firstWordLower = strToLower(message.substr(0, message.find(' ')));
 			bool isRecognizedCommand = KNOWN_COMMAND_WORDS.count(firstWordLower) > 0;
