@@ -787,7 +787,7 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 				"/help", "/h", "/cmds", "/color", "/colour", "/sicko", "/r", "/rules", "/s", "/start", "/end",
 				"/kick", "/kickc", "/ban", "/banc",
 				"/warn", "/w", "/warnc", "/unwarn", "/uw", "/unwarnc", "/checkwarns", "/cw",
-				"/callmeeting", "/endmeeting", "/8ball", "/rnd", "/selfinf",
+				"/callmeeting", "/endmeeting", "/8ball", "/8br", "/rnd", "/selfinf",
 			};
 			std::string firstWordLower = strToLower(message.substr(0, message.find(' ')));
 			bool isRecognizedCommand = KNOWN_COMMAND_WORDS.count(firstWordLower) > 0;
