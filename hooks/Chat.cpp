@@ -501,7 +501,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	if (!KNOWN_COMMANDS.count(cmd)) return false;
 
 	auto localWarn = [&](const std::string& text) {
-		if (isLocal) ChatController_AddChatWarning(Game::HudManager.GetInstance()->fields.Chat, convert_to_string(text), NULL);
+		if (isLocal) PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(text), NULL);
 		};
 
 	// TheSickMenu local utility commands. Remote players cannot execute local utilities.
