@@ -7,6 +7,26 @@
 #include "toasts.hpp"
 #include "console.hpp"
 #include <regex>
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <cmath>
+#include <limits>
+#include <deque>
+#include <optional>
+#include <random>
+#include <set>
+#include <unordered_map>
+#include <vector>
+#include <thread>
+#include <mutex>
+#include <winhttp.h>
+#include <array>
+#include <atomic>
+#include <cstdlib>
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
 
 static float copyNotificationTimer = 0.f;
 static bool isTextCut = false;
@@ -26,6 +46,1232 @@ static std::string strToLower(std::string str) {
 	return new_str;
 }
 
+
+// TheSickMenu v2 social chat commands (/startpoll, /poll, /cancelpoll,
+// /clearpolls, /pollqueue and /8ball). Poll state is authoritative on the host.
+struct SickoPoll {
+	std::string question;
+	std::vector<std::string> options;
+	std::string creatorName;
+	int durationSeconds = 60;
+	std::chrono::steady_clock::time_point endsAt{};
+	std::unordered_map<uint32_t, size_t> votes; // IDs are private; never displayed.
+};
+
+static std::optional<SickoPoll> sickoActivePoll;
+static std::deque<SickoPoll> sickoPollQueue;
+static std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> sickoLastPollVote;
+static std::deque<std::string> sickoPollOutputQueue;
+static std::deque<std::string> sickoPollSentMessages;
+static float sickoPollOutputCooldown = 0.f;
+
+static std::string SickoSanitizePollText(std::string value) {
+	std::string clean;
+	clean.reserve(value.size());
+	for (char c : value) {
+		if (c == '<') clean += '[';
+		else if (c == '>') clean += ']';
+		else if (c == '\n' || c == '\r') clean += ' ';
+		else if (static_cast<unsigned char>(c) >= 32) clean += c;
+	}
+	return trim(clean);
+}
+
+static std::string SickoShorten(std::string value, size_t maxLength) {
+	if (value.size() <= maxLength) return value;
+	if (maxLength <= 3) return value.substr(0, maxLength);
+	size_t limit = maxLength - 3;
+	while (limit > 0 && (static_cast<unsigned char>(value[limit]) & 0xC0) == 0x80)
+		--limit; // Never cut a UTF-8 character in half.
+	return value.substr(0, limit) + "...";
+}
+
+static bool IsSickoSocialCommand(const std::string& message) {
+	if (message.empty() || message[0] != '/') return false;
+	size_t end = message.find_first_of(" \t");
+	std::string command = strToLower(message.substr(0, end));
+	static const std::set<std::string> commands = {
+		"/startpoll", "/poll", "/cancelpoll", "/clearpolls", "/pollqueue", "/8ball", "/8br", "/tl", "/rnd", "/selfinf", "/ai", "/subai"
+	};
+	return commands.count(command) != 0;
+}
+
+static bool IsSicko8BallCommand(const std::string& message) {
+	if (message.empty() || message[0] != '/') return false;
+	size_t end = message.find_first_of(" \t");
+	const std::string command = strToLower(message.substr(0, end));
+	return command == "/8ball" || command == "/8br";
+}
+
+static void QueueSickoPollMessage(const std::string& message) {
+	if (!message.empty()) sickoPollOutputQueue.push_back(SickoShorten(message, 120));
+}
+
+static void QueueSickoPollMessages(const std::vector<std::string>& messages, bool replacePending) {
+	if (replacePending) sickoPollOutputQueue.clear();
+
+	// One logical update = one SendChat RPC. Newlines keep the report together.
+	std::string combined;
+	for (size_t i = 0; i < messages.size(); ++i) {
+		if (messages[i].empty()) continue;
+		if (!combined.empty()) combined += (i == 1 ? "\n\n" : "\n");
+		combined += messages[i];
+	}
+	if (!combined.empty()) QueueSickoPollMessage(combined);
+}
+
+static std::vector<std::string> BuildSickoPollReport(const SickoPoll& poll, bool cancelled, bool live) {
+	std::vector<int> counts(poll.options.size(), 0);
+	for (const auto& vote : poll.votes) {
+		if (vote.second < counts.size()) ++counts[vote.second];
+	}
+	const int totalVotes = static_cast<int>(poll.votes.size());
+	const int highest = counts.empty() ? 0 : *std::max_element(counts.begin(), counts.end());
+	std::vector<std::string> messages;
+	const std::string heading = cancelled ? "🚫 Cancelada" :
+		(live ? "📊 En vivo" : "📊 Final");
+	messages.push_back(std::format("{} ({}): {}", heading, totalVotes, SickoShorten(poll.question, 18)));
+
+	for (size_t i = 0; i < poll.options.size(); ++i) {
+		const int percentage = totalVotes == 0 ? 0 :
+			static_cast<int>(std::lround((static_cast<double>(counts[i]) * 100.0) / totalVotes));
+		const bool winner = totalVotes > 0 && counts[i] == highest;
+		const char letter = static_cast<char>('A' + i);
+		messages.push_back(std::format("{}:{} {}v/{}%{}",
+			letter, SickoShorten(poll.options[i], 7), counts[i], percentage, winner ? "*" : ""));
+	}
+	if (totalVotes == 0) messages.push_back("Sin votos.");
+	return messages;
+}
+
+static void StartNextSickoPoll() {
+	if (sickoActivePoll.has_value() || sickoPollQueue.empty()) return;
+	sickoActivePoll = std::move(sickoPollQueue.front());
+	sickoPollQueue.pop_front();
+	sickoActivePoll->endsAt = std::chrono::steady_clock::now() +
+		std::chrono::seconds(sickoActivePoll->durationSeconds);
+	QueueSickoPollMessage(std::format("📊 Nueva encuesta: {} ({} s)",
+		SickoShorten(sickoActivePoll->question, 78), sickoActivePoll->durationSeconds));
+}
+
+static void FinishSickoPoll(bool cancelled) {
+	if (!sickoActivePoll.has_value()) return;
+	SickoPoll finished = std::move(*sickoActivePoll);
+	sickoActivePoll.reset();
+	QueueSickoPollMessages(BuildSickoPollReport(finished, cancelled, false), true);
+	StartNextSickoPoll();
+}
+
+static void QueueSickoLiveResults() {
+	if (sickoActivePoll.has_value())		QueueSickoPollMessages(BuildSickoPollReport(*sickoActivePoll, false, true), true);
+}
+
+void ResetSickoPollState() {
+	sickoActivePoll.reset();
+	sickoPollQueue.clear();
+	sickoLastPollVote.clear();
+	sickoPollOutputQueue.clear();
+	sickoPollSentMessages.clear();
+	sickoPollOutputCooldown = 0.f;
+}
+
+static void UpdateSickoPolls() {
+	// Only the host owns poll state. Leaving the lobby/game discards it.
+	if (!IsHost()) {
+		ResetSickoPollState();
+		return;
+	}
+
+	if (sickoActivePoll.has_value() &&
+		std::chrono::steady_clock::now() >= sickoActivePoll->endsAt) {
+		FinishSickoPoll(false);
+	}
+	if (!sickoActivePoll.has_value() && !sickoPollQueue.empty())
+		StartNextSickoPoll();
+
+	if (sickoPollOutputCooldown > 0.f)
+		sickoPollOutputCooldown -= Time_get_deltaTime(NULL);
+
+	if (sickoPollOutputCooldown <= 0.f && !sickoPollOutputQueue.empty() &&
+		Game::pLocalPlayer != nullptr && *Game::pLocalPlayer != nullptr &&
+		(IsInLobby() || IsInGame())) {
+		const std::string message = sickoPollOutputQueue.front();
+		sickoPollOutputQueue.pop_front();
+		sickoPollSentMessages.push_back(message);
+		while (sickoPollSentMessages.size() > 16) sickoPollSentMessages.pop_front();
+		PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(message), NULL);
+		sickoPollOutputCooldown = 3.2f;
+	}
+}
+
+static bool ParseSickoQuotedArguments(const std::string& input,
+	std::vector<std::string>& quoted, std::string& trailing) {
+	size_t i = 0;
+	auto skipSeparators = [&]() {
+		while (i < input.size() && (std::isspace(static_cast<unsigned char>(input[i])) || input[i] == ',')) ++i;
+	};
+
+	skipSeparators();
+	while (i < input.size() && input[i] == '"') {
+		++i;
+		std::string value;
+		bool closed = false;
+		while (i < input.size()) {
+			if (input[i] == '\\' && i + 1 < input.size() && input[i + 1] == '"') {
+				value += '"';
+				i += 2;
+			}
+			else if (input[i] == '"') {
+				++i;
+				closed = true;
+				break;
+			}
+			else {
+				value += input[i++];
+			}
+		}
+		if (!closed) return false;
+		quoted.push_back(value);
+		skipSeparators();
+		if (i < input.size() && input[i] != '"') {
+			trailing = trim(input.substr(i));
+			break;
+		}
+	}
+	return !quoted.empty();
+}
+
+static bool ParseSickoDuration(const std::string& value, int& duration) {
+	if (value.empty()) return false;
+	try {
+		size_t used = 0;
+		int parsed = std::stoi(value, &used);
+		if (used != value.size()) return false;
+		duration = parsed;
+		return true;
+	}
+	catch (...) {
+		return false;
+	}
+}
+
+
+
+// Extra local utility commands. Translation runs off-thread; chat RPCs are
+// queued and sent from ChatController_Update after the HTTP response arrives.
+static std::mutex sickoUtilityMutex;
+static std::deque<std::string> sickoUtilityOutputQueue;
+
+static std::string SickoUrlEncode(const std::string& value) {
+	static const char hex[] = "0123456789ABCDEF";
+	std::string out;
+	for (unsigned char ch : value) {
+		if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+			(ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~') out += static_cast<char>(ch);
+		else { out += '%'; out += hex[ch >> 4]; out += hex[ch & 15]; }
+	}
+	return out;
+}
+
+static bool SickoContainsEmoji(const std::string& text) {
+	for (size_t i = 0; i < text.size();) {
+		uint32_t cp = static_cast<unsigned char>(text[i++]);
+		if (cp >= 0xF0 && i + 2 < text.size()) {
+			cp = ((cp & 7) << 18) | ((static_cast<unsigned char>(text[i]) & 0x3F) << 12) |
+				((static_cast<unsigned char>(text[i + 1]) & 0x3F) << 6) | (static_cast<unsigned char>(text[i + 2]) & 0x3F);
+			i += 3;
+		}
+		else if (cp >= 0xE0 && i + 1 < text.size()) {
+			cp = ((cp & 15) << 12) | ((static_cast<unsigned char>(text[i]) & 0x3F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F);
+			i += 2;
+		}
+		else if (cp >= 0xC0 && i < text.size()) {
+			cp = ((cp & 31) << 6) | (static_cast<unsigned char>(text[i]) & 0x3F);
+			++i;
+		}
+		if ((cp >= 0x1F000 && cp <= 0x1FAFF) || (cp >= 0x2600 && cp <= 0x27BF) ||
+			(cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0x200D || cp == 0x20E3 ||
+			(cp >= 0x1F1E6 && cp <= 0x1F1FF)) return true;
+	}
+	return false;
+}
+
+static std::string SickoJsonString(const std::string& value) {
+	std::string out = "\"";
+	for (unsigned char ch : value) {
+		switch (ch) {
+		case '\"': out += "\\\""; break;
+		case '\\': out += "\\\\"; break;
+		case '\b': out += "\\b"; break;
+		case '\f': out += "\\f"; break;
+		case '\n': out += "\\n"; break;
+		case '\r': out += "\\r"; break;
+		case '\t': out += "\\t"; break;
+		default: if (ch >= 32) out += static_cast<char>(ch); break;
+		}
+	}
+	out += "\"";
+	return out;
+}
+
+static bool SickoExtractJsonString(const std::string& json, const std::string& key, std::string& value) {
+	const std::string token = "\"" + key + "\"";
+	size_t pos = json.find(token);
+	if (pos == std::string::npos) return false;
+	pos = json.find(':', pos + token.size());
+	if (pos == std::string::npos) return false;
+	pos = json.find('"', pos + 1);
+	if (pos == std::string::npos) return false;
+	++pos;	value.clear();
+	while (pos < json.size()) {
+		char ch = json[pos++];
+		if (ch == '"') return true;
+		if (ch == '\\' && pos < json.size()) {
+			char escaped = json[pos++];
+			switch (escaped) {
+			case '"': value += '"'; break;
+			case '\\': value += '\\'; break;
+			case '/': value += '/'; break;
+			case 'n': value += '\n'; break;
+			case 'r': value += '\r'; break;
+			case 't': value += '\t'; break;
+			case 'b': value += '\b'; break;
+			case 'f': value += '\f'; break;
+			case 'u': {
+				if (pos + 4 > json.size()) return false;
+				uint32_t cp = 0;
+				for (int n = 0; n < 4; ++n) {
+					char h = json[pos++];
+					cp <<= 4;
+					if (h >= '0' && h <= '9') cp |= h - '0';
+					else if (h >= 'a' && h <= 'f') cp |= h - 'a' + 10;
+					else if (h >= 'A' && h <= 'F') cp |= h - 'A' + 10;
+					else return false;
+				}
+				if (cp <= 0x7F) value += static_cast<char>(cp);
+				else if (cp <= 0x7FF) {
+					value += static_cast<char>(0xC0 | (cp >> 6));
+					value += static_cast<char>(0x80 | (cp & 0x3F));
+				}
+				else {
+					value += static_cast<char>(0xE0 | (cp >> 12));
+					value += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+					value += static_cast<char>(0x80 | (cp & 0x3F));
+				}
+				break;
+			}
+			default: value += escaped; break;
+			}
+		}
+		else value += ch;
+	}
+	return false;
+}
+
+
+
+// SMAI integration: asynchronous HTTPS requests; the bot token is read only
+// from the local SMAI_BOT_TOKEN environment variable and is never committed.
+struct SickoAiHistoryItem {
+	std::string role;
+	std::string content;
+};
+struct SickoAiOutput {
+	std::string playerKey;
+	std::string message;
+	bool error = false;
+};
+static std::unordered_map<std::string, std::deque<SickoAiHistoryItem>> sickoAiHistory;
+static std::mutex sickoAiMutex;
+static std::deque<SickoAiOutput> sickoAiOutputQueue;
+static std::atomic<int> sickoAiRequestsInFlight{ 0 };
+static float sickoAiOutputCooldown = 0.f;
+
+static std::string SickoGetFriendCode(PlayerControl* actor) {
+	if (!actor) return "";
+	auto data = GetPlayerData(actor);
+	if (!data || !data->fields.FriendCode) return "";
+	return trim(convert_from_string(data->fields.FriendCode));
+}
+
+static std::string SickoHmacPlayerId(const std::string& friendCode, const std::string& token) {
+	if (friendCode.empty() || token.empty()) return "";
+	BCRYPT_ALG_HANDLE algorithm = nullptr;
+	BCRYPT_HASH_HANDLE hashHandle = nullptr;
+	DWORD objectLength = 0, bytesCopied = 0;
+	std::vector<UCHAR> hashObject;
+	std::array<UCHAR, 32> hash{};
+	std::string result;
+
+	if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr,
+		BCRYPT_ALG_HANDLE_HMAC_FLAG) < 0) return "";
+	if (BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&objectLength),
+		sizeof(objectLength), &bytesCopied, 0) < 0) {
+		BCryptCloseAlgorithmProvider(algorithm, 0);
+		return "";
+	}
+	hashObject.resize(objectLength);
+	if (BCryptCreateHash(algorithm, &hashHandle, hashObject.data(), objectLength,
+		reinterpret_cast<PUCHAR>(const_cast<char*>(token.data())),
+		static_cast<ULONG>(token.size()), 0) >= 0 &&
+		BCryptHashData(hashHandle, reinterpret_cast<PUCHAR>(const_cast<char*>(friendCode.data())),
+			static_cast<ULONG>(friendCode.size()), 0) >= 0 &&
+		BCryptFinishHash(hashHandle, hash.data(), static_cast<ULONG>(hash.size()), 0) >= 0) {
+		static const char hex[] = "0123456789abcdef";
+		result = "p_";
+		for (UCHAR byte : hash) {
+			result += hex[byte >> 4];
+			result += hex[byte & 15];
+		}
+	}
+	if (hashHandle) BCryptDestroyHash(hashHandle);
+	BCryptCloseAlgorithmProvider(algorithm, 0);
+	return result;
+}
+
+static std::string SickoGetPlayerDevice(PlayerControl* actor) {
+	auto client = (InnerNetClient*)(Game::pAmongUsClient != nullptr ? *Game::pAmongUsClient : nullptr);
+	auto clientData = client && actor
+		? app::InnerNetClient_GetClientFromCharacter(client, actor, nullptr) : nullptr;
+	if (!clientData || !clientData->fields.PlatformData) return "Unknown";
+	switch (clientData->fields.PlatformData->fields.Platform) {
+	case Platforms__Enum::StandaloneEpicPC: return "Epic Games (PC)";
+	case Platforms__Enum::StandaloneSteamPC: return "Steam (PC)";
+	case Platforms__Enum::StandaloneMac: return "Mac";
+	case Platforms__Enum::StandaloneWin10: return "Microsoft Store (PC)";
+	case Platforms__Enum::StandaloneItch: return "itch.io (PC)";
+	case Platforms__Enum::IPhone: return "iOS";
+	case Platforms__Enum::Android: return "Android";
+	case Platforms__Enum::Switch: return "Nintendo Switch";
+	case Platforms__Enum::Xbox: return "Xbox";
+	case Platforms__Enum::Playstation: return "PlayStation";
+	default: return "Unknown";
+	}
+}
+
+static void RecordSickoAiHistory(PlayerControl* actor, const std::string& message) {
+	if (!actor || message.empty() || message[0] == '/' || message.rfind("(AI): ", 0) == 0) return;
+	const std::string playerKey = SickoGetFriendCode(actor);
+	if (playerKey.empty()) return;
+	auto& history = sickoAiHistory[playerKey];
+	history.push_back({ "user", SickoShorten(trim(message), 2000) });
+	while (history.size() > 8) history.pop_front();
+	size_t total = 0;
+	for (const auto& item : history) total += item.content.size();
+	while (!history.empty() && total > 6000) {
+		total -= history.front().content.size();
+		history.pop_front();
+	}
+}
+
+static void QueueSickoAiOutput(const std::string& playerKey, const std::string& message, bool error) {
+	std::lock_guard<std::mutex> lock(sickoAiMutex);
+	if (sickoAiOutputQueue.size() >= 8) sickoAiOutputQueue.pop_front();
+	sickoAiOutputQueue.push_back({ playerKey, message, error });
+}
+
+static size_t SickoUtf8Length(const std::string& value) {
+	size_t count = 0;
+	for (unsigned char byte : value)
+		if ((byte & 0xC0) != 0x80) ++count;
+	return count;
+}
+
+static bool SickoValidateAiMessage(std::string& answer) {
+	const std::string prefix = "(AI): ";
+	if (answer.rfind(prefix, 0) != 0) return false;
+	if (SickoUtf8Length(answer) > 200 || answer.find('\n') != std::string::npos ||
+		answer.find('\r') != std::string::npos || SickoContainsEmoji(answer))
+		return false;
+	const std::string body = answer.substr(prefix.size());
+	if (body.empty() || SickoUtf8Length(body) > 80) return false;
+	if (body.find('<') != std::string::npos || body.find('>') != std::string::npos)
+		return false;
+	return true;
+}
+
+static void StartSickoAi(PlayerControl* actor, const std::string& question) {
+	if (!actor || question.empty()) {
+		QueueSickoAiOutput("", "Uso: /ai <pregunta>", true);
+		return;
+	}
+	if (question.size() > 1500) {
+		QueueSickoAiOutput("", "La pregunta supera el límite permitido.", true);
+		return;
+	}
+	char* tokenValue = nullptr;
+	size_t tokenLength = 0;
+	if (_dupenv_s(&tokenValue, &tokenLength, "SMAI_BOT_TOKEN") != 0 || tokenValue == nullptr) {
+		QueueSickoAiOutput("", "Falta SMAI_BOT_TOKEN en las variables de entorno.", true);
+		return;
+	}
+	const std::string token(tokenValue);
+	free(tokenValue);
+	if (token.empty()) {
+		QueueSickoAiOutput("", "Falta SMAI_BOT_TOKEN en las variables de entorno.", true);
+		return;
+	}
+	const std::string friendCode = SickoGetFriendCode(actor);
+	const std::string playerId = SickoHmacPlayerId(friendCode, token);
+	if (playerId.empty()) {
+		QueueSickoAiOutput("", "No se pudo crear el identificador privado del jugador.", true);
+		return;
+	}
+	if (sickoAiRequestsInFlight.load() >= 1) {
+		QueueSickoAiOutput("", "SMAI ya está procesando otras preguntas.", true);
+		return;
+	}
+
+	std::string requestBody = "{\"player_id\":" + SickoJsonString(playerId) +
+		",\"question\":" + SickoJsonString(trim(question)) + ",\"history\":[";
+	auto historyIt = sickoAiHistory.find(friendCode);
+	if (historyIt != sickoAiHistory.end()) {
+		bool first = true;
+		for (const auto& item : historyIt->second) {
+			if (!first) requestBody += ",";
+			first = false;
+			requestBody += "{\"role\":" + SickoJsonString(item.role) +
+				",\"content\":" + SickoJsonString(item.content) + "}";
+		}
+	}
+	requestBody += "],\"player_memory\":{";
+	auto playerData = GetPlayerData(actor);
+	const std::string level = playerData ? std::to_string(playerData->fields.PlayerLevel) : "unknown";
+	requestBody += "\"level\":" + SickoJsonString(level) +
+		",\"device\":" + SickoJsonString(SickoGetPlayerDevice(actor)) +
+		",\"game\":\"Among Us\"},\"web_search\":true}";
+
+	// Save the current prompt to the short-lived per-player conversation history.
+	auto& playerHistory = sickoAiHistory[friendCode];
+	playerHistory.push_back({ "user", trim(question) });
+	while (playerHistory.size() > 8) playerHistory.pop_front();
+	size_t historyBytes = 0;
+	for (const auto& item : playerHistory) historyBytes += item.content.size();
+	while (!playerHistory.empty() && historyBytes > 6000) {
+		historyBytes -= playerHistory.front().content.size();
+		playerHistory.pop_front();
+	}
+
+	sickoAiRequestsInFlight.fetch_add(1);
+	try {
+		std::thread([token, requestBody, friendCode]() {
+			struct RequestGuard {
+				std::atomic<int>& counter;
+				~RequestGuard() { counter.fetch_sub(1); }
+			} guard{ sickoAiRequestsInFlight };
+
+			HINTERNET session = WinHttpOpen(L"TheSickMenu-SMAI/2.0",
+				WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+				WINHTTP_NO_PROXY_BYPASS, 0);
+			if (session) WinHttpSetTimeouts(session, 10000, 10000, 15000, 120000);
+			if (!session) {
+				QueueSickoAiOutput(friendCode, "No se pudo iniciar la conexión con SMAI.", true);
+				return;
+			}
+			HINTERNET connection = WinHttpConnect(session,
+				L"smai-backend-88so.onrender.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+			HINTERNET request = connection ? WinHttpOpenRequest(connection, L"POST", L"/ai",
+				nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+				WINHTTP_FLAG_SECURE) : nullptr;
+
+			std::string response;
+			bool ok = request != nullptr;
+			std::string headers = "Content-Type: application/json\r\nX-Bot-Token: " + token + "\r\n";
+			std::wstring wideHeaders(headers.begin(), headers.end());
+			if (ok) ok = WinHttpSendRequest(request, wideHeaders.c_str(),
+				static_cast<DWORD>(-1L), const_cast<char*>(requestBody.data()),
+				static_cast<DWORD>(requestBody.size()),
+				static_cast<DWORD>(requestBody.size()), 0) &&
+				WinHttpReceiveResponse(request, nullptr);
+
+			DWORD status = 0, statusSize = sizeof(status);
+			if (ok) ok = WinHttpQueryHeaders(request,
+				WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+				WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+				WINHTTP_NO_HEADER_INDEX) != FALSE;
+
+			if (ok && status == 200) {
+				DWORD available = 0;
+				do {
+					available = 0;
+					if (!WinHttpQueryDataAvailable(request, &available) || available == 0) break;
+					if (response.size() + available > 65536) { ok = false; break; }
+					std::string chunk(available, '\0');
+					DWORD read = 0;
+					if (!WinHttpReadData(request, chunk.data(), available, &read)) {
+						ok = false;
+						break;
+					}
+					chunk.resize(read);
+					response += chunk;
+				} while (available > 0);
+			}
+			if (request) WinHttpCloseHandle(request);
+			if (connection) WinHttpCloseHandle(connection);
+			WinHttpCloseHandle(session);
+
+			if (!ok) {
+				QueueSickoAiOutput(friendCode, "Error de conexión con SMAI.", true);
+				return;
+			}
+			if (status != 200) {
+				if (status == 422)
+					QueueSickoAiOutput(friendCode, "SMAI bloqueó la respuesta; no se publicó.", true);
+				else if (status == 401)
+					QueueSickoAiOutput(friendCode, "Token de SMAI inválido.", true);
+				else
+					QueueSickoAiOutput(friendCode, std::format("SMAI devolvió HTTP {}.", status), true);
+				return;
+			}
+			std::string answer;
+			if (!SickoExtractJsonString(response, "answer", answer) ||
+				!SickoValidateAiMessage(answer)) {
+				QueueSickoAiOutput(friendCode, "Respuesta de SMAI inválida; no se publicó.", true);
+				return;
+			}
+			QueueSickoAiOutput(friendCode, answer, false);
+		}).detach();
+	}
+	catch (...) {
+		sickoAiRequestsInFlight.fetch_sub(1);
+		QueueSickoAiOutput(friendCode, "No se pudo iniciar la petición a SMAI.", true);
+	}
+}
+
+static void UpdateSickoAiMessages() {
+	if (sickoAiOutputCooldown > 0.f)
+		sickoAiOutputCooldown -= Time_get_deltaTime(NULL);
+	if (Game::pLocalPlayer == nullptr || *Game::pLocalPlayer == nullptr ||
+		(!IsInLobby() && !IsInGame()) || sickoAiOutputCooldown > 0.f) return;
+
+	SickoAiOutput output;
+	{
+		std::lock_guard<std::mutex> lock(sickoAiMutex);
+		if (sickoAiOutputQueue.empty()) return;
+		output = std::move(sickoAiOutputQueue.front());
+		sickoAiOutputQueue.pop_front();
+	}
+	if (output.error) {
+		auto hud = Game::HudManager.GetInstance();
+		if (hud && hud->fields.Chat)
+			ChatController_AddChatWarning(hud->fields.Chat, convert_to_string(output.message), NULL);
+		return;
+	}
+
+	std::string answer = output.message;
+	if (!SickoValidateAiMessage(answer)) return;
+	const std::string prefix = "(AI): ";
+	const std::string assistantText = answer.substr(prefix.size());
+	auto& history = sickoAiHistory[output.playerKey];
+	history.push_back({ "assistant", assistantText });
+	while (history.size() > 8) history.pop_front();
+	size_t total = 0;
+	for (const auto& item : history) total += item.content.size();
+	while (!history.empty() && total > 6000) {
+		total -= history.front().content.size();
+		history.pop_front();
+	}
+	PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(answer), NULL);
+	sickoAiOutputCooldown = 3.2f;
+}
+
+static void QueueSickoUtilityMessage(const std::string& message) {
+	if (message.empty()) return;
+	std::lock_guard<std::mutex> lock(sickoUtilityMutex);
+	sickoUtilityOutputQueue.push_back(SickoShorten(message, 120));
+}
+
+static void UpdateSickoUtilityMessages() {
+	if (Game::pLocalPlayer == nullptr || *Game::pLocalPlayer == nullptr ||
+		(!IsInLobby() && !IsInGame())) return;
+	std::string message;
+	{
+		std::lock_guard<std::mutex> lock(sickoUtilityMutex);
+		if (sickoUtilityOutputQueue.empty()) return;
+		message = std::move(sickoUtilityOutputQueue.front());
+		sickoUtilityOutputQueue.pop_front();
+	}
+	PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(message), NULL);
+}
+
+static void StartSickoTranslation(const std::string& language, const std::string& sourceText) {
+	// MyMemory requires two concrete ISO language codes; it does not accept
+	// "autodetect" as the source language. The command's source language is Spanish.
+	const std::string targetLanguage = strToLower(language);
+	const std::string requestPath = "/get?q=" + SickoUrlEncode(sourceText) +
+		"&langpair=es%7C" + SickoUrlEncode(targetLanguage);
+	std::thread([requestPath]() {
+		HINTERNET session = WinHttpOpen(L"TheSickMenu/2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+			WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+		if (session) WinHttpSetTimeouts(session, 10000, 10000, 10000, 15000);
+		if (!session) { QueueSickoUtilityMessage("Translation failed: HTTP session error."); return; }
+		HINTERNET connection = WinHttpConnect(session, L"api.mymemory.translated.net",
+			INTERNET_DEFAULT_HTTPS_PORT, 0);
+		HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET",
+			std::wstring(requestPath.begin(), requestPath.end()).c_str(), nullptr,
+			WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
+		std::string response;
+		bool ok = request && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+			WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(request, nullptr);
+		if (ok) {
+			DWORD status = 0, statusSize = sizeof(status);
+			WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+				WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
+			ok = status >= 200 && status < 300;
+		}
+		if (ok) {
+			DWORD available = 0;
+			do {
+				available = 0;
+				if (!WinHttpQueryDataAvailable(request, &available) || available == 0) break;
+				std::string chunk(available, '\0');
+				DWORD read = 0;
+				if (!WinHttpReadData(request, chunk.data(), available, &read)) { ok = false; break; }
+				chunk.resize(read);
+				response += chunk;
+				if (response.size() > 1024 * 1024) { ok = false; break; }
+			} while (available > 0);
+		}
+		if (request) WinHttpCloseHandle(request);
+		if (connection) WinHttpCloseHandle(connection);
+		WinHttpCloseHandle(session);
+		std::string translated;
+		if (ok && SickoExtractJsonString(response, "translatedText", translated) && !translated.empty())
+			QueueSickoUtilityMessage(translated);
+		else
+			QueueSickoUtilityMessage("Translation failed: no valid response from the API.");
+	}).detach();
+}
+
+static bool HandleSickoUtilityCommand(PlayerControl* actor, const std::string& command, const std::string& rawArgs) {
+	if (command == "/tl") {
+		if (strToLower(rawArgs).rfind("help", 0) == 0) {
+			std::istringstream helpInput(rawArgs);
+			std::string helpWord, pageText;
+			helpInput >> helpWord;
+			int page = 0;
+			if (helpInput >> pageText) {
+				try {
+					size_t parsed = 0;
+					page = std::stoi(pageText, &parsed);
+					if (parsed != pageText.size() || page < 0) throw std::invalid_argument("page");
+				}
+				catch (...) {
+					QueueSickoUtilityMessage("Usage: /tl help <page_num>");
+					return true;
+				}
+			}
+			std::string extra;
+			if (helpInput >> extra) {
+				QueueSickoUtilityMessage("Usage: /tl help <page_num>");
+				return true;
+			}
+			if (page == 0) {
+				QueueSickoUtilityMessage("/tl <language|rnd> \"text\" | /tl help <page_num> | Source: ES (Spanish)");
+				return true;
+			}
+			static const std::vector<std::vector<std::string>> languagePages = {
+				{"ES: Español", "EN: English", "FR: Français", "DE: Deutsch", "IT: Italiano", "PT: Português"},
+				{"JA: Japanese", "KO: Korean", "ZH: Chinese", "RU: Russian", "NL: Dutch", "PL: Polish"},
+				{"AR: Arabic", "HI: Hindi", "TR: Turkish", "UK: Ukrainian", "SV: Swedish", "NO: Norwegian"},
+				{"DA: Danish", "FI: Finnish", "EL: Greek", "HE: Hebrew", "ID: Indonesian", "MS: Malay"},
+				{"TH: Thai", "VI: Vietnamese", "CS: Czech", "HU: Hungarian", "RO: Romanian", "BG: Bulgarian"}
+			};
+			if (static_cast<size_t>(page) > languagePages.size()) {
+				QueueSickoUtilityMessage(std::format("No language codes on page {}. Pages: 1-{}.", page, languagePages.size()));
+				return true;
+			}
+			std::string listing = std::format("TL codes {}/{}: ", page, languagePages.size());
+			for (size_t i = 0; i < languagePages[page - 1].size(); ++i) {
+				if (i) listing += " | ";
+				listing += languagePages[page - 1][i];
+			}
+			QueueSickoUtilityMessage(listing);
+			return true;
+		}		size_t languageEnd = rawArgs.find_first_of(" \t");
+		if (languageEnd == std::string::npos) {
+			QueueSickoUtilityMessage("Usage: /tl <language> \"text to translate\"");
+			return true;
+		}
+		std::string language = trim(rawArgs.substr(0, languageEnd));
+		std::string quoted = trim(rawArgs.substr(languageEnd + 1));
+		if (language.empty() || quoted.size() < 2 || quoted.front() != '"' || quoted.back() != '"') {
+			QueueSickoUtilityMessage("Usage: /tl <language|rnd> \"text to translate\"");
+			return true;
+		}
+		std::string sourceText = quoted.substr(1, quoted.size() - 2);
+		if (sourceText.empty() || sourceText.find('"') != std::string::npos || SickoContainsEmoji(sourceText)) {
+			QueueSickoUtilityMessage("Invalid text: use one quoted string without emojis.");
+			return true;
+		}
+		if (strToLower(language) == "rnd") {
+			static const std::vector<std::string> randomLanguages = {
+				"ES", "EN", "FR", "DE", "IT", "PT",
+				"JA", "KO", "ZH", "RU", "NL", "PL",
+				"AR", "HI", "TR", "UK", "SV", "NO",
+				"DA", "FI", "EL", "HE", "ID", "MS",
+				"TH", "VI", "CS", "HU", "RO", "BG"
+			};
+			static std::mt19937 languageRng(static_cast<uint32_t>(
+				std::chrono::steady_clock::now().time_since_epoch().count()));
+			std::uniform_int_distribution<size_t> pickLanguage(0, randomLanguages.size() - 1);
+			language = randomLanguages[pickLanguage(languageRng)];
+		}
+		StartSickoTranslation(language, sourceText);
+		return true;
+	}
+
+	if (command == "/rnd") {
+		static const std::regex pattern(R"(^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s+(true|false)\s*$)", std::regex::icase);
+		std::smatch match;
+		if (!std::regex_match(rawArgs, match, pattern)) {
+			QueueSickoUtilityMessage("Usage: /rnd <X>, <Y> <true|false>");
+			return true;
+		}
+		try {
+			double x = std::stod(match[1].str()), y = std::stod(match[2].str());
+			if (!std::isfinite(x) || !std::isfinite(y) || x > y ||
+				std::abs(x) > 1000000000.0 || std::abs(y) > 1000000000.0) {
+				QueueSickoUtilityMessage("Invalid range: X must be <= Y and both values must be finite.");
+				return true;
+			}
+			static std::mt19937_64 rng(std::random_device{}());
+			if (strToLower(match[3].str()) == "true") {
+				std::uniform_real_distribution<double> dist(x, y);
+				QueueSickoUtilityMessage(std::format("Random Float {} to {}: {:.6f}", match[1].str(), match[2].str(), dist(rng)));
+			}
+			else {
+				if (std::floor(x) != x || std::floor(y) != y ||
+					x < static_cast<double>((std::numeric_limits<int>::min)()) ||
+					y > static_cast<double>((std::numeric_limits<int>::max)())) {
+					QueueSickoUtilityMessage("Integer mode requires whole-number bounds.");
+					return true;
+				}
+				std::uniform_int_distribution<int> dist(static_cast<int>(x), static_cast<int>(y));
+				QueueSickoUtilityMessage(std::format("Random Int {} to {}: {}", match[1].str(), match[2].str(), dist(rng)));
+			}
+		}
+		catch (...) { QueueSickoUtilityMessage("Invalid random range."); }
+		return true;
+	}
+
+	if (command == "/selfinf") {
+		const std::string mode = strToLower(trim(rawArgs));
+		if (!mode.empty() && mode != "true" && mode != "false") {
+			QueueSickoUtilityMessage("Usage: /selfinf <true|false>");
+			return true;
+		}
+		if (actor == nullptr) {
+			QueueSickoUtilityMessage("Player information is unavailable.");
+			return true;
+		}
+		// /selfinf always reports the player who invoked the command, not the
+		// client that happens to process the incoming chat message.
+		auto requestingPlayer = actor;
+		auto data = GetPlayerData(requestingPlayer);
+		auto outfit = data ? GetPlayerOutfit(data) : nullptr;
+		auto client = (InnerNetClient*)(Game::pAmongUsClient != nullptr ? *Game::pAmongUsClient : nullptr);
+		auto clientData = client ? app::InnerNetClient_GetClientFromCharacter(client, requestingPlayer, nullptr) : nullptr;
+		static const char* colors[] = { "red", "blue", "green", "pink", "orange", "yellow", "black", "white",
+			"purple", "brown", "cyan", "lime", "maroon", "rose", "banana", "gray", "tan", "coral" };
+		std::string color = "unknown";
+		if (outfit && outfit->fields.ColorId >= 0 && outfit->fields.ColorId < static_cast<int>(sizeof(colors) / sizeof(colors[0])))
+			color = colors[outfit->fields.ColorId];
+		std::string device = "Unknown";
+		if (clientData && clientData->fields.PlatformData) {
+			switch (clientData->fields.PlatformData->fields.Platform) {
+			case Platforms__Enum::StandaloneEpicPC: device = "Epic Games (PC)"; break;
+			case Platforms__Enum::StandaloneSteamPC: device = "Steam (PC)"; break;
+			case Platforms__Enum::StandaloneMac: device = "Mac"; break;
+			case Platforms__Enum::StandaloneWin10: device = "Microsoft Store (PC)"; break;
+			case Platforms__Enum::StandaloneItch: device = "itch.io (PC)"; break;
+			case Platforms__Enum::IPhone: device = "iOS"; break;
+			case Platforms__Enum::Android: device = "Android"; break;
+			case Platforms__Enum::Switch: device = "Nintendo Switch"; break;
+			case Platforms__Enum::Xbox: device = "Xbox"; break;
+			case Platforms__Enum::Playstation: device = "PlayStation"; break;
+			default: break;
+			}
+		}
+		const std::string level = data ? std::to_string(data->fields.PlayerLevel) : "unknown";
+		// The game's FriendCode field is read only for the player invoking /selfinf.
+		// If the game/account does not expose it, omit it rather than guessing.
+		std::string friendCode = (data && data->fields.FriendCode) ?
+			convert_from_string(data->fields.FriendCode) : "";
+		if (mode == "true") {
+			std::string json = "{\"player\":{\"device\":" + SickoJsonString(device) +
+				",\"level\":" + SickoJsonString(level) +
+				",\"friendcode\":" + SickoJsonString(friendCode.empty() ? "hidden" : friendCode) +
+				",\"color\":" + SickoJsonString(color) + "}}";
+			QueueSickoUtilityMessage(json);
+		}
+		else {
+			QueueSickoUtilityMessage("Player's info: Device: " + device + ", Lvl: " + level +
+				", FC: " + (friendCode.empty() ? "hidden" : friendCode) + ", ColorEng: " + color);
+		}
+		return true;
+	}
+	return false;
+}
+
+static std::string GenerateSicko8BallAnswer(const std::string& question, bool useQuestionSeed) {
+	static const std::vector<std::string> answers = {
+	"Claro que SI",
+	"Claro que No... :)",
+	"Definitivamente",
+	"Estoy ocupado, pregunta más rato w",
+	"¿Porque haces esa pregunta?",
+	"¿Es cierto?",
+	"Busque en internet, y si...",
+	"No lo se",
+	"Más rato respondo, no tengo tiempo",
+	"Es que alguien como tú hace esas preguntas...",
+	"Si, pero no",
+	"Exactamente, no",
+	"Por supuesto :3",
+	"NO",
+	"*disimula diciendo no*",
+	"Pensando por unas buenas horas, si.",
+	"Mi instinto dice que si",
+	"Mi instinto dice que nope",
+	"No... Pero puede que no",
+	"La pregunta para rara que haces no?",
+	"Pues, si?",
+	"Como que no? Obvio que no",
+	"Como que no? Obvio que seh"
+};
+
+	if (!useQuestionSeed) {
+		static thread_local std::mt19937 randomEngine(std::random_device{}());
+		std::uniform_int_distribution<size_t> distribution(0, answers.size() - 1);
+		return answers[distribution(randomEngine)];
+	}
+
+	// Stable FNV-1a hash: identical question text always selects the same answer.
+	uint64_t seed = 14695981039346656037ull;
+	for (unsigned char character : question) {
+		seed ^= character;
+		seed *= 1099511628211ull;
+	}
+
+	return answers[static_cast<size_t>(seed % answers.size())];
+}
+
+static void StartSickoAdminMemoryCommand(PlayerControl* actor, const std::string& rawArgs) {
+	if (!actor) { QueueSickoUtilityMessage("No se pudo identificar al administrador."); return; }
+
+	char* botValue = nullptr; size_t botLength = 0;
+	char* adminValue = nullptr; size_t adminLength = 0;
+	_dupenv_s(&botValue, &botLength, "SMAI_BOT_TOKEN");
+	_dupenv_s(&adminValue, &adminLength, "SMAI_ADMIN_TOKEN");
+	std::string botToken = botValue ? botValue : "";
+	std::string adminToken = adminValue ? adminValue : "";
+	if (botValue) free(botValue);
+	if (adminValue) free(adminValue);
+	if (botToken.empty() || adminToken.empty()) {
+		QueueSickoUtilityMessage("Falta SMAI_BOT_TOKEN o SMAI_ADMIN_TOKEN en el equipo administrador.");
+		return;
+	}
+
+	std::istringstream input(rawArgs);
+	std::string action;
+	input >> action;
+	action = strToLower(action);
+	std::string targetFriendCode = SickoGetFriendCode(actor);
+	std::string memoryId, content;
+	bool confirm = false;
+	std::string operation;
+
+	if (action == "addmem") {
+		operation = "add";
+		std::string quoted;
+		std::getline(input >> std::ws, quoted);
+		if (quoted.size() < 2 || quoted.front() != '"') {
+			QueueSickoUtilityMessage("Uso: /subai addmem \"Memoria nueva\" <id>"); return;
+		}
+		size_t quoteEnd = quoted.find('"', 1);
+		if (quoteEnd == std::string::npos) {
+			QueueSickoUtilityMessage("La memoria debe ir entre comillas."); return;
+		}
+		content = quoted.substr(1, quoteEnd - 1);
+		std::istringstream tail(quoted.substr(quoteEnd + 1));
+		tail >> memoryId;
+		std::string extra;
+		if (memoryId.empty() || (tail >> extra)) {
+			QueueSickoUtilityMessage("Uso: /subai addmem \"Memoria nueva\" <id>"); return;
+		}
+	}
+	else if (action == "delmem") {
+		std::string first, second;
+		input >> first >> second;
+		if (strToLower(first) == "all") {
+			if (strToLower(second) != "confirm") {
+				QueueSickoUtilityMessage("Confirma con /subai delmem all confirm."); return;
+			}
+			std::string extra;
+			if (input >> extra) { QueueSickoUtilityMessage("Uso: /subai delmem all confirm"); return; }
+			operation = "delete_all"; confirm = true;
+		}
+		else {
+			operation = "delete"; memoryId = first;
+			std::string extra;
+			if (memoryId.empty() || (input >> extra)) {
+				QueueSickoUtilityMessage("Uso: /subai delmem <id>"); return;
+			}
+		}
+	}
+	else if (action == "getmems") {
+		std::string first, second, extra;
+		input >> first >> second;
+		if (first.empty()) operation = "list";
+		else if (second.empty()) { operation = "get"; memoryId = first; }
+		else {
+			targetFriendCode = first;
+			memoryId = second;
+			operation = "get";
+			if (input >> extra) { QueueSickoUtilityMessage("Uso: /subai getmems <friend code> <id>"); return; }
+		}
+	}
+	else {
+		QueueSickoUtilityMessage("Uso: /subai addmem | delmem | getmems"); return;
+	}
+
+	std::string targetPlayerId = SickoHmacPlayerId(targetFriendCode, botToken);
+	if (operation != "delete_all" && targetPlayerId.empty()) {
+		QueueSickoUtilityMessage("No se pudo identificar al jugador de destino."); return;
+	}
+	std::string body = "{\"operation\":" + SickoJsonString(operation);
+	if (operation != "delete_all") body += ",\"player_id\":" + SickoJsonString(targetPlayerId);
+	if (!memoryId.empty()) body += ",\"memory_id\":" + SickoJsonString(memoryId);
+	if (!content.empty()) body += ",\"content\":" + SickoJsonString(content);
+	if (confirm) body += ",\"confirm\":true";
+	body += "}";
+
+	std::thread([botToken, adminToken, body]() {
+		HINTERNET session = WinHttpOpen(L"TheSickMenu-SMAI-Admin/2.0",
+			WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+			WINHTTP_NO_PROXY_BYPASS, 0);
+		if (session) WinHttpSetTimeouts(session, 10000, 10000, 15000, 30000);
+		if (!session) { QueueSickoUtilityMessage("No se pudo conectar con SMAI."); return; }
+		HINTERNET connection = WinHttpConnect(session, L"smai-backend-88so.onrender.com",
+			INTERNET_DEFAULT_HTTPS_PORT, 0);
+		HINTERNET request = connection ? WinHttpOpenRequest(connection, L"POST", L"/admin/memories",
+			nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
+		std::string response;
+		bool ok = request != nullptr;
+		std::string headers = "Content-Type: application/json\r\nX-Bot-Token: " + botToken +
+			"\r\nX-Admin-Token: " + adminToken + "\r\n";
+		std::wstring wideHeaders(headers.begin(), headers.end());
+		if (ok) ok = WinHttpSendRequest(request, wideHeaders.c_str(), static_cast<DWORD>(-1L),
+			const_cast<char*>(body.data()), static_cast<DWORD>(body.size()),
+			static_cast<DWORD>(body.size()), 0) && WinHttpReceiveResponse(request, nullptr);
+		DWORD status = 0, statusSize = sizeof(status);
+		if (ok) ok = WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+			WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX) != FALSE;
+		if (ok) {
+			DWORD available = 0;
+			do {
+				available = 0;
+				if (!WinHttpQueryDataAvailable(request, &available) || available == 0) break;
+				if (response.size() + available > 12000) { ok = false; break; }
+				std::string chunk(available, '\0'); DWORD read = 0;
+				if (!WinHttpReadData(request, chunk.data(), available, &read)) { ok = false; break; }
+				chunk.resize(read); response += chunk;
+			} while (available > 0);
+		}
+		if (request) WinHttpCloseHandle(request);
+		if (connection) WinHttpCloseHandle(connection);
+		WinHttpCloseHandle(session);
+		if (!ok) { QueueSickoUtilityMessage("Error de conexión al administrar memorias."); return; }
+		std::string message;
+		if (SickoExtractJsonString(response, "message", message)) {
+			QueueSickoUtilityMessage(message);
+			return;
+		}
+		if (status == 403) QueueSickoUtilityMessage("Acceso denegado: solo el administrador.");
+		else if (status == 503) QueueSickoUtilityMessage("Configura SUBAI_ADMIN_TOKEN en Render.");
+		else if (status == 404) QueueSickoUtilityMessage("No se encontró esa memoria.");
+		else if (status == 409) QueueSickoUtilityMessage("Ese ID ya está ocupado.");
+		else QueueSickoUtilityMessage(std::format("Error de SMAI: HTTP {}.", status));
+	}).detach();
+}
+
+static bool HandleSickoSocialCommand(PlayerControl* actor, const std::string& message) {
+	if (!IsSickoSocialCommand(message)) return false;
+
+	const size_t spacePos = message.find_first_of(" \t");
+	const std::string command = strToLower(message.substr(0, spacePos));
+	const std::string rawArgs = spacePos == std::string::npos ? "" : trim(message.substr(spacePos + 1));
+	if (command == "/tl" || command == "/rnd" || command == "/selfinf")
+		return HandleSickoUtilityCommand(actor, command, rawArgs);
+	if (command == "/subai") {
+		StartSickoAdminMemoryCommand(actor, rawArgs);
+		return true;
+	}
+	if (command == "/ai") {
+		if (rawArgs.empty()) QueueSickoAiOutput("", "Uso: /ai <pregunta>", true);
+		else StartSickoAi(actor, rawArgs);
+		return true;
+	}
+
+	const bool actorIsHost = IsHost() && actor != nullptr &&
+		Game::pLocalPlayer != nullptr && actor == *Game::pLocalPlayer;
+
+	if (command == "/startpoll") {
+		if (!actorIsHost) {
+			QueueSickoPollMessage("Solo el anfitrión puede crear encuestas.");			return true;
+		}
+
+		std::vector<std::string> quoted;
+		std::string trailing;
+		if (!ParseSickoQuotedArguments(rawArgs, quoted, trailing) ||
+			quoted.size() < 3 || quoted.size() > 5) {
+			QueueSickoPollMessage("Uso: /startpoll \"Pregunta\", \"Opción A\", \"Opción B\" [15-300]");
+			return true;
+		}
+
+		int duration = 60;
+		if (!trailing.empty() && !ParseSickoDuration(trailing, duration)) {
+			QueueSickoPollMessage("Duración inválida. Usa entre 15 y 300 segundos.");
+			return true;
+		}
+		if (duration < 15 || duration > 300) {
+			QueueSickoPollMessage("Duración inválida. Usa entre 15 y 300 segundos.");
+			return true;
+		}
+
+		SickoPoll poll;
+		poll.question = SickoSanitizePollText(quoted.front());
+		poll.durationSeconds = duration;
+		auto creatorData = GetPlayerData(actor);
+		poll.creatorName = creatorData == nullptr ? "Host" :
+			SickoSanitizePollText(convert_from_string(NetworkedPlayerInfo_get_PlayerName(creatorData, nullptr)));
+		for (size_t i = 1; i < quoted.size(); ++i)
+			poll.options.push_back(SickoSanitizePollText(quoted[i]));
+
+		bool invalidOption = poll.question.empty();
+		for (const auto& option : poll.options) invalidOption = invalidOption || option.empty();
+		if (invalidOption) {
+			QueueSickoPollMessage("La pregunta y todas las opciones deben contener texto.");
+			return true;
+		}
+
+		if (!sickoActivePoll.has_value() && !sickoPollQueue.empty())
+			StartNextSickoPoll();
+
+		if (sickoActivePoll.has_value()) {
+			if (sickoPollQueue.size() >= 3) {
+				QueueSickoPollMessage("Cola llena: máximo 3 encuestas pendientes.");
+				return true;
+			}
+			sickoPollQueue.push_back(std::move(poll));
+			QueueSickoPollMessage(std::format("Encuesta añadida a la cola (#{}).",
+				sickoPollQueue.size()));
+		}
+		else {
+			sickoActivePoll = std::move(poll);
+			sickoActivePoll->endsAt = std::chrono::steady_clock::now() +
+				std::chrono::seconds(sickoActivePoll->durationSeconds);
+			QueueSickoPollMessage(std::format("📊 Nueva encuesta: {} ({} s)",
+				SickoShorten(sickoActivePoll->question, 78), sickoActivePoll->durationSeconds));
+		}
+		return true;
+	}
+
+	if (command == "/poll") {
+		if (!sickoActivePoll.has_value()) {
+			QueueSickoPollMessage("No hay ninguna encuesta activa.");
+			return true;
+		}
+		if (actor == nullptr) return true;
+
+		const std::string choice = strToLower(trim(rawArgs));
+		if (choice.size() != 1) {
+			QueueSickoPollMessage("Uso: /poll A o /poll 1");
+			return true;
+		}
+		int optionIndex = -1;
+		const char token = choice[0];
+		if (token >= 'a' && token <= 'd') optionIndex = token - 'a';
+		else if (token >= '1' && token <= '4') optionIndex = token - '1';
+		if (optionIndex < 0 || optionIndex >= static_cast<int>(sickoActivePoll->options.size())) {
+			QueueSickoPollMessage("Uso: /poll A o /poll 1 (elige una opción válida).");
+			return true;
+		}
+
+		const uint32_t playerKey = actor->fields._.NetId;
+		auto previousVote = sickoActivePoll->votes.find(playerKey);
+		if (previousVote != sickoActivePoll->votes.end() &&
+			previousVote->second == static_cast<size_t>(optionIndex)) {
+			return true; // Repeating the same vote produces no response.
+		}
+
+		const auto now = std::chrono::steady_clock::now();
+		auto lastVote = sickoLastPollVote.find(playerKey);
+		if (lastVote != sickoLastPollVote.end() &&
+			now - lastVote->second < std::chrono::seconds(5)) {
+			QueueSickoPollMessage("Espera 5 segundos entre votos.");
+			return true;
+		}
+
+		sickoActivePoll->votes[playerKey] = static_cast<size_t>(optionIndex);
+		sickoLastPollVote[playerKey] = now;
+		QueueSickoLiveResults();
+		return true;
+	}
+
+	if (command == "/pollqueue") {
+		if (sickoPollQueue.empty()) {
+			QueueSickoPollMessage("No hay encuestas pendientes en la cola.");
+			return true;
+		}
+		std::vector<std::string> queueLines;
+		for (size_t i = 0; i < sickoPollQueue.size(); ++i) {
+			const auto& poll = sickoPollQueue[i];
+			std::string line = std::format("#{} {} ({})",
+				i + 1, SickoShorten(poll.question, 22), SickoShorten(poll.creatorName, 10));
+			for (size_t j = 0; j < poll.options.size(); ++j) {
+				line += std::format(" {}:{}", static_cast<char>('A' + j),
+					SickoShorten(poll.options[j], 7));
+			}
+			queueLines.push_back(line);
+		}
+		QueueSickoPollMessages(queueLines, false);
+		return true;
+	}
+
+	if (command == "/cancelpoll") {
+		if (actorIsHost && sickoActivePoll.has_value())
+			FinishSickoPoll(true);
+		return true;
+	}
+
+	if (command == "/clearpolls") {
+		if (actorIsHost) {
+			const size_t removed = sickoPollQueue.size();
+			sickoPollQueue.clear();
+			QueueSickoPollMessage(std::format("Cola eliminada: {} encuesta(s). La activa continúa.", removed));
+		}
+		return true;
+	}
+
+	if (command == "/8ball" || command == "/8br") {
+		if (actor == nullptr) return true;
+		auto playerData = GetPlayerData(actor);
+		const std::string playerName = playerData == nullptr ? "Jugador" :
+			SickoSanitizePollText(convert_from_string(NetworkedPlayerInfo_get_PlayerName(playerData, nullptr)));
+		const std::string question = rawArgs.empty() ? "(sin pregunta)" : SickoSanitizePollText(rawArgs);
+		const std::string answer = GenerateSicko8BallAnswer(question, command == "/8ball");
+		const std::string publicMessage = std::format("- {} pregunta: {}\nLa bola magica dice: {}",
+			SickoShorten(playerName, 18), SickoShorten(question, 42), answer);
+		if (Game::pLocalPlayer != nullptr && *Game::pLocalPlayer != nullptr)
+			PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(publicMessage), NULL);
+		return true;
+	}
+
+	return true;
+}
+
 float calculateChatNewlineSize(std::string playerName) {
 	float result = 0.f;
 	float maxSize = 100.f;  // track per-line maximum
@@ -39,7 +1285,6 @@ float calculateChatNewlineSize(std::string playerName) {
 			i += 4;
 			continue;
 		}
-
 		// Handle newline
 		if (playerName[i] == '\n') {
 			result += maxSize;
@@ -53,7 +1298,6 @@ float calculateChatNewlineSize(std::string playerName) {
 			i += 6;
 			size_t endPos = playerName.find('>', i);
 			if (endPos == std::string::npos) break;
-
 			std::string valueStr = playerName.substr(i, endPos - i);
 			bool isPercent = false;
 
@@ -194,7 +1438,6 @@ std::string UncensorLink(std::string text, std::string dotReplacer = ",");
 
 void ChangeOtherChatObjectColors(ChatController* chatController, Color col) {
 	// https://github.com/the-real-techiee/DarkModeAU/blob/main/DarkMode/DarkModeMain.cs
-
 	auto openBanMenuIcon = GameObject_Find(convert_to_string("OpenBanMenuIcon"), NULL);
 	auto openKeyboardIcon = GameObject_Find(convert_to_string("OpenKeyboardIcon"), NULL);
 	auto quickChatIcon = GameObject_Find(convert_to_string("QuickChatIcon"), NULL);
@@ -340,8 +1583,9 @@ static const Settings::ChatPreset* FindChatPresetByName(const std::string& lower
 }
 
 static bool HandleChatCommand(PlayerControl* actor, const std::string& message) {
-	if (!State.Mod_EnableModeration) return false;
 	if (message.empty() || message[0] != '/') return false;
+	if (HandleSickoSocialCommand(actor, message)) return true;
+	if (!State.Mod_EnableModeration) return false;
 	bool isLocal = (actor == *Game::pLocalPlayer);
 
 	std::string lowerMsg = strToLower(message);
@@ -354,7 +1598,6 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	if (cmd == "/w") cmd = "/warn";
 	if (cmd == "/uw") cmd = "/unwarn";
 	if (cmd == "/cw") cmd = "/checkwarns";
-
 
 	static const std::set<std::string> KNOWN_COMMANDS = {
 	"/color", "/colour", "/preset", "/sicko",
@@ -513,8 +1756,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 				int reasonIndex = -1;
 				try { reasonIndex = std::stoi(numberStr) - 1; }
 				catch (...) { reasonIndex = -1; }
-				if (reasonIndex < 0) {
-					localWarn("<#ff0000><size=-0.24><font=\"Barlow-Regular Masked\"><b>Invalid WarnNumber.</b></font></color>");
+				if (reasonIndex < 0) {					localWarn("<#ff0000><size=-0.24><font=\"Barlow-Regular Masked\"><b>Invalid WarnNumber.</b></font></color>");
 				}
 				else {
 					bool byColor = (cmd == "/unwarnc");
@@ -609,8 +1851,53 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 		auto local = GetPlayerData(*Game::pLocalPlayer);
 		std::string message = convert_from_string(chatText);
 		std::string newChatText = message;
+		bool isSickoPollSystemMessage = false;
+		if (sourcePlayer != nullptr && !message.empty() && message[0] != '/')
+			RecordSickoAiHistory(sourcePlayer, message);
+		if (IsHost()) {
+			auto sentMessage = std::find(sickoPollSentMessages.begin(), sickoPollSentMessages.end(), message);
+			if (sentMessage != sickoPollSentMessages.end()) {
+				sickoPollSentMessages.erase(sentMessage);
+				isSickoPollSystemMessage = true;
+			}
+		}
+		// The host processes social commands sent by other players. Never allow
+		// remote players to invoke /subai with the host's administrative credentials.
+		if (IsHost() && sourcePlayer != nullptr && sourcePlayer != *Game::pLocalPlayer &&
+			IsSickoSocialCommand(message)) {
+			const size_t commandEnd = message.find_first_of(" \\t");
+			const std::string incomingCommand = strToLower(message.substr(0, commandEnd));
+			if (incomingCommand == "/subai") return;
+			HandleSickoSocialCommand(sourcePlayer, message);
+			return; // Social commands are handled locally; do not display the raw command.
+		}
 		if (IsHost() && sourcePlayer != *Game::pLocalPlayer) {
-			HandleChatCommand(sourcePlayer, message);
+			const bool handled = HandleChatCommand(sourcePlayer, message);
+			if (handled && IsSickoSocialCommand(message)) return;
+		}
+
+		// A non-host client with TheSickMenu can act as the 8-ball responder.
+		// Incoming commands are processed once when they arrive; the reply is sent
+		// as a normal public chat RPC from this modded client.
+		// Utility commands are also accepted from other players. The sender's
+		// own mod intercepts local commands; this path lets an unmodded sender
+		// use them when at least one TheSickMenu client is present.
+		if (sourcePlayer != nullptr && Game::pLocalPlayer != nullptr &&
+			*Game::pLocalPlayer != nullptr && sourcePlayer != *Game::pLocalPlayer &&
+			IsSickoSocialCommand(message)) {
+			const size_t commandEnd = message.find_first_of(" \t");
+			const std::string incomingCommand = strToLower(message.substr(0, commandEnd));
+			if (incomingCommand == "/tl" || incomingCommand == "/rnd" || incomingCommand == "/selfinf" || incomingCommand == "/ai") {
+				HandleSickoSocialCommand(sourcePlayer, message);
+				return; // Hide the raw command; the result is sent as public chat.
+			}
+		}
+
+		if (!IsHost() && sourcePlayer != nullptr && Game::pLocalPlayer != nullptr &&
+			*Game::pLocalPlayer != nullptr && sourcePlayer != *Game::pLocalPlayer &&
+			IsSicko8BallCommand(message)) {
+			HandleSickoSocialCommand(sourcePlayer, message);
+			return; // The public reply contains the question; do not display the raw command too.
 		}
 		if (State.BetterChatNotifications && __this->fields.state == ChatControllerState__Enum::Closed &&
 			(State.ReadGhostMessages || local->fields.IsDead || !player->fields.IsDead) &&
@@ -640,8 +1927,7 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 			uint32_t colorId = outfit->fields.ColorId;
 			if (wasDead) {
 				local->fields.IsDead = false;
-			}
-		}
+			}		}
 		else {
 			chatText = convert_to_string(newChatText);
 			ChatController_AddChat(__this, sourcePlayer, chatText, censor, method);
@@ -651,11 +1937,12 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 				"/help", "/h", "/cmds", "/color", "/colour", "/sicko", "/r", "/rules", "/s", "/start", "/end",
 				"/kick", "/kickc", "/ban", "/banc",
 				"/warn", "/w", "/warnc", "/unwarn", "/uw", "/unwarnc", "/checkwarns", "/cw",
-				"/callmeeting", "/endmeeting",
+				"/callmeeting", "/endmeeting", "/8ball", "/8br", "/tl", "/rnd", "/selfinf",
 			};
 			std::string firstWordLower = strToLower(message.substr(0, message.find(' ')));
 			bool isRecognizedCommand = KNOWN_COMMAND_WORDS.count(firstWordLower) > 0;
-			if (State.SMAC_CheckChat && !isRecognizedCommand && ((IsInGame() && !State.InMeeting && !player->fields.IsDead) || chatText->fields.m_stringLength > 120)) {
+			if (State.SMAC_CheckChat && !isRecognizedCommand && !isSickoPollSystemMessage &&
+				((IsInGame() && !State.InMeeting && !player->fields.IsDead) || chatText->fields.m_stringLength > 120)) {
 				SMAC_OnCheatDetected(sourcePlayer, "Abnormal Chat");
 			}
 			if (State.SMAC_CheckBadWords) {
@@ -752,6 +2039,9 @@ void dChatBubble_SetName(ChatBubble* __this, String* playerName, bool isDead, bo
 
 void dChatController_Update(ChatController* __this, MethodInfo* method) {
 	if (State.ShowHookLogs) Log.HookDebug("Hook dChatController_Update executed", false);
+	UpdateSickoPolls();
+	UpdateSickoUtilityMessages();
+	UpdateSickoAiMessages();
 	auto freeChatField = __this->fields.freeChatField;
 	int length = freeChatField->fields.textArea->fields.text->fields.m_stringLength;
 
@@ -797,8 +2087,7 @@ void dChatController_Update(ChatController* __this, MethodInfo* method) {
 				auto outputText = __this->fields.freeChatField->fields.textArea->fields.outputText;
 				TMP_Text_set_color((app::TMP_Text*)outputText, textCol, NULL);
 				auto col = SpriteRenderer_get_color(__this->fields.freeChatField->fields._.background, NULL);
-				bool isHighlighted = col.r == 0.f && col.g == 1.f && col.b == 0.f && col.a == 1.f;
-				if (!isHighlighted)
+				bool isHighlighted = col.r == 0.f && col.g == 1.f && col.b == 0.f && col.a == 1.f;				if (!isHighlighted)
 					SpriteRenderer_set_color(__this->fields.freeChatField->fields._.background, bg, NULL);
 				else {
 					auto green32 = Color32();
@@ -957,8 +2246,7 @@ void dChatController_Update(ChatController* __this, MethodInfo* method) {
 			"Am I Baby Gronk? Because you can be my Livvy Dunne", "Sup shawty, are you skibidi, because I could use that to my sigma", "Hey shawty, are you skibidi rizz in ohio?",
 			"Yer a rizzard Harry", "Remind me what a work of skibidi rizz looks like" };
 		auto player = !State.SafeMode && State.playerToChatAs.has_value() ? State.playerToChatAs.validate().get_PlayerControl() : *Game::pLocalPlayer;
-		PlayerControl_RpcSendChat(player, convert_to_string(rizzLinesList[randi(0, (int)rizzLinesList.size() - 1)]), NULL);
-		State.MessageSent = true;
+		PlayerControl_RpcSendChat(player, convert_to_string(rizzLinesList[randi(0, (int)rizzLinesList.size() - 1)]), NULL);		State.MessageSent = true;
 	}
 
 	ChatController_Update(__this, method);
@@ -1117,8 +2405,7 @@ void dChatBubble_SetText(ChatBubble* __this, String* chatText, MethodInfo* metho
 			case 6: {
 				fontOpener = "<font=\"Barlow-BoldItalic SDF\">";
 				break;
-			}
-			case 7: {
+			}			case 7: {
 				fontOpener = "<font=\"Barlow-BoldItalic Masked\">";
 				break;
 			}
@@ -1200,6 +2487,36 @@ void dChatController_SendFreeChat(ChatController* __this, MethodInfo* method) {
 			return; //we don't want the chat to know we're using "aum"
 		}
 
+		// Utility commands are local-only. Their output is sent publicly by this client.
+		if (chatText[0] == '/') {
+			size_t commandEnd = chatText.find_first_of(" \t");
+			std::string command = strToLower(chatText.substr(0, commandEnd));
+			if (command == "/tl" || command == "/rnd" || command == "/selfinf" || command == "/ai" || command == "/subai") {
+				HandleSickoSocialCommand(*Game::pLocalPlayer, chatText);
+				return;
+			}
+		}
+
+		// Poll management is authoritative on the host. Non-host votes are sent
+		// through chat and processed by the host when they arrive.
+		if (IsHost() && chatText[0] == '/') {
+			size_t commandEnd = chatText.find_first_of(" \\t");
+			std::string command = strToLower(chatText.substr(0, commandEnd));
+			if (command == "/startpoll" || command == "/poll" ||
+				command == "/cancelpoll" || command == "/clearpolls" ||
+				command == "/pollqueue") {
+				HandleSickoSocialCommand(*Game::pLocalPlayer, chatText);
+				return;
+			}
+		}
+
+		// /8ball is handled by the player who invokes it, so it works in public
+		// rooms even when that player is not the host.
+		if (chatTextLower == "/8ball" || chatTextLower.rfind("/8ball ", 0) == 0 ||
+			chatTextLower == "/8br" || chatTextLower.rfind("/8br ", 0) == 0) {
+			if (HandleSickoSocialCommand(*Game::pLocalPlayer, chatText)) return;
+		}
+
 		if (IsHost() && chatText[0] == '/') {
 			if (HandleChatCommand(*Game::pLocalPlayer, chatText)) return;
 		}
@@ -1261,8 +2578,7 @@ void dChatController_SendFreeChat(ChatController* __this, MethodInfo* method) {
 					bool isBan = false;
 					if (IsInGame()) {
 						State.rpcQueue.push(new PunishEveryone(isBan));
-					}
-					else if (IsInLobby()) {
+					}					else if (IsInLobby()) {
 						State.lobbyRpcQueue.push(new PunishEveryone(isBan));
 					}
 					return;
