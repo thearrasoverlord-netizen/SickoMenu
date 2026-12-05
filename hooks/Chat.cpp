@@ -12,6 +12,115 @@
 #include <iomanip>
 #include <cmath>
 
+#include <winhttp.h>
+#include "json.hpp"
+#pragma comment(lib, "winhttp.lib")
+
+static std::wstring Utf8ToWide(const std::string& value) {
+	if (value.empty()) return {};
+	int size = MultiByteToWideChar(CP_UTF8, 0, value.c_str(), (int)value.size(), nullptr, 0);
+	std::wstring result(size, L'\0');
+	MultiByteToWideChar(CP_UTF8, 0, value.c_str(), (int)value.size(), result.data(), size);
+	return result;
+}
+
+static std::string WideToUtf8(const std::wstring& value) {
+	if (value.empty()) return {};
+	int size = WideCharToMultiByte(CP_UTF8, 0, value.c_str(), (int)value.size(), nullptr, 0, nullptr, nullptr);
+	std::string result(size, '\0');
+	WideCharToMultiByte(CP_UTF8, 0, value.c_str(), (int)value.size(), result.data(), size, nullptr, nullptr);
+	return result;
+}
+
+static std::string UrlEncode(const std::string& value) {
+	static const char hex[] = "0123456789ABCDEF";
+	std::string out;
+	for (unsigned char c : value) {
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~') out += (char)c;
+		else if (c == ' ') out += "%20";
+		else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
+	}
+	return out;
+}
+
+static bool HttpRequest(const std::wstring& host, const std::wstring& path, const wchar_t* method,
+	const std::wstring& headers, const std::string& body, std::string& response) {
+	HINTERNET session = WinHttpOpen(L"TheSickMenu/19.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	if (!session) return false;
+	WinHttpSetTimeouts(session, 5000, 5000, 8000, 8000);
+	HINTERNET connection = WinHttpConnect(session, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+	if (!connection) { WinHttpCloseHandle(session); return false; }
+	HINTERNET request = WinHttpOpenRequest(connection, method, path.c_str(), nullptr,
+		WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+	if (!request) { WinHttpCloseHandle(connection); WinHttpCloseHandle(session); return false; }
+	std::wstring allHeaders = headers + L"Accept: application/json\r\n";
+	BOOL sent = WinHttpSendRequest(request, allHeaders.c_str(), (DWORD)-1L,
+		body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
+		(DWORD)body.size(), (DWORD)body.size(), 0);
+	bool ok = sent && WinHttpReceiveResponse(request, nullptr);
+	DWORD status = 0, statusSize = sizeof(status);
+	if (ok) {
+		WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+			WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
+		ok = status >= 200 && status < 300;
+	}
+	if (ok) {
+		DWORD available = 0;
+		do {
+			available = 0;
+			if (!WinHttpQueryDataAvailable(request, &available)) { ok = false; break; }
+			if (available == 0) break;
+			std::string chunk(available, '\0');
+			DWORD downloaded = 0;
+			if (!WinHttpReadData(request, chunk.data(), available, &downloaded)) { ok = false; break; }
+			chunk.resize(downloaded);
+			response += chunk;
+			if (response.size() > 65536) { ok = false; break; }
+		} while (available > 0);
+	}
+	WinHttpCloseHandle(request);
+	WinHttpCloseHandle(connection);
+	WinHttpCloseHandle(session);
+	return ok;
+}
+
+static bool TranslateWithMyMemory(const std::string& text, const std::string& target, std::string& translated) {
+	std::string response;
+	std::wstring path = Utf8ToWide("/get?q=" + UrlEncode(text) + "&langpair=es%7C" + UrlEncode(target));
+	if (!HttpRequest(L"api.mymemory.translated.net", path, L"GET", L"", "", response)) return false;
+	try {
+		auto data = nlohmann::json::parse(response);
+		translated = data.at("responseData").at("translatedText").get<std::string>();
+		return !translated.empty();
+	}
+	catch (...) { return false; }
+}
+
+static bool AskSMAI(const std::string& prompt, const std::string& playerId, std::string& answer) {
+	char token[2048]{};
+	DWORD tokenSize = GetEnvironmentVariableA("BOT_API_TOKEN", token, sizeof(token));
+	if (tokenSize == 0 || tokenSize >= sizeof(token)) return false;
+	nlohmann::json payload = {
+		{"player_id", playerId},
+		{"question", prompt},
+		{"history", nlohmann::json::array()},
+		{"player_memory", nlohmann::json::object()},
+		{"web_search", true}
+	};
+	std::string response;
+	std::wstring headers = L"Content-Type: application/json\r\nX-Bot-Token: " + Utf8ToWide(token) + L"\r\n";
+	if (!HttpRequest(L"smai-backend-88so.onrender.com", L"/ai", L"POST", headers, payload.dump(), response)) return false;
+	try {
+		auto data = nlohmann::json::parse(response);
+		answer = data.at("answer").get<std::string>();
+		return !answer.empty();
+	}
+	catch (...) { return false; }
+}
+
+
 static float copyNotificationTimer = 0.f;
 static bool isTextCut = false;
 
@@ -364,7 +473,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	"/kick", "/kickc", "/ban", "/banc",
 	"/warn", "/warnc", "/unwarn", "/unwarnc", "/checkwarns",
 	"/callmeeting", "/endmeeting", "/start", "/end",
-	"/8ball", "/8br", "/rnd", "/selfinf",
+	"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai",
 	};
 
 	if (!KNOWN_COMMANDS.count(cmd) && cmd != "/preset") {
@@ -396,7 +505,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 		};
 
 	// TheSickMenu local utility commands. Remote players cannot execute local utilities.
-	if (cmd == "/8ball" || cmd == "/8br" || cmd == "/rnd" || cmd == "/selfinf") {
+	if (cmd == "/8ball" || cmd == "/8br" || cmd == "/rnd" || cmd == "/selfinf" || cmd == "/tl" || cmd == "/ai") {
 		if (!isLocal) return false;
 
 		auto parseQuoted = [&](const std::string& input, std::string& value) -> bool {
@@ -497,6 +606,45 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 				}
 			}
 		}
+
+		else if (cmd == "/tl") {
+			size_t split = rawArgs.find(' ');
+			std::string language = split == std::string::npos ? "" : strToLower(trim(rawArgs.substr(0, split)));
+			std::string quoted = split == std::string::npos ? "" : trim(rawArgs.substr(split + 1));
+			std::string sourceText;
+			if (!parseQuoted(quoted, sourceText) || language.empty()) {
+				localWarn("Usage: /tl <langcode|rnd> \"Message\"");
+			}
+			else {
+				static const std::vector<std::string> languages = {
+					"en", "fr", "de", "it", "pt", "ja", "ko", "ru", "zh", "nl", "pl", "sv", "tr", "ar", "uk", "hi"
+				};
+				if (language == "rnd") language = languages[(size_t)randi(0, (int)languages.size() - 1)];
+				std::string translated;
+				if (TranslateWithMyMemory(sourceText, language, translated))
+					localWarn("Translation (" + language + "): " + translated);
+				else
+					localWarn("Translation failed. Check the language code or internet connection.");
+			}
+		}
+		else if (cmd == "/ai") {
+			if (rawArgs.empty()) {
+				localWarn("Usage: /ai <prompt>");
+			}
+			else {
+				auto pd = GetPlayerData(actor);
+				std::string playerId = pd != NULL ? std::to_string(actor->fields.PlayerId) : "unknown";
+				std::string answer;
+				if (AskSMAI(rawArgs, playerId, answer)) {
+					if (answer.size() > 120) answer.resize(120);
+					PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(answer), NULL);
+				}
+				else {
+					localWarn("SMAI request failed. Set BOT_API_TOKEN as an environment variable and try again.");
+				}
+			}
+		}
+
 		else if (cmd == "/selfinf") {
 			std::string requested = trim(rawArgs);
 			PlayerControl* target = actor;
