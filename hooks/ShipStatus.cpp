@@ -231,6 +231,10 @@ void dShipStatus_UpdateSystem(ShipStatus* __this, SystemTypes__Enum systemType, 
         systemType == SystemTypes__Enum::Decontamination3 ||
         systemType == SystemTypes__Enum::MedBay)
         return ShipStatus_UpdateSystem(__this, systemType, player, amount, method);
+    if (State.GreenRedLightMode && IsHost() && !State.GreenRedLightIsGreen &&
+        systemType == SystemTypes__Enum::Electrical && amount < 128)
+        return; // Light switches cannot be repaired during Red Light.
+
     if (!State.PanicMode && State.DisableSabotages && IsHost()) return;
 
     if (!State.PanicMode && IsHost() && IsSabotageTriggerAmount(systemType, amount)) {
