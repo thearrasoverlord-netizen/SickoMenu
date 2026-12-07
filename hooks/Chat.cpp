@@ -912,7 +912,11 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 		if (newlineSize > 0.f) {
 			newChatText = std::format("<size={}%><#0000>0</color></size>\n", newlineSize) + newChatText;
 		}
-		if (State.ReadGhostMessages) {
+		const bool isGreenRedLightAnnouncement =
+			player != NULL && player->fields.RoleType == RoleTypes__Enum::ImpostorGhost &&
+			(message == "GREEN LIGHT! Move and do tasks" || message == "RED LIGHT! Stop moving.");
+
+		if (State.ReadGhostMessages || isGreenRedLightAnnouncement) {
 			bool wasDead = false;
 
 			if (player != NULL && player->fields.IsDead && local != NULL && !local->fields.IsDead) {
