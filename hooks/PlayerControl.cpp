@@ -24,6 +24,152 @@ struct PlayerActivityInfo {
 
 std::unordered_map<int, PlayerActivityInfo> playerActivityMap;
 
+static bool greenRedLightRuntimeStarted = false;
+static float greenRedLightNextPhase = 0.f;
+static float greenRedLightShortSabotageEnd = 0.f;
+static int greenRedLightInitialPlayers = 0;
+static int greenRedLightCompletedTasks = 0;
+static int greenRedLightTaskTarget = 0;
+static int greenRedLightSurvivorTarget = 1;
+static std::unordered_map<int, Vector2> greenRedLightLastPositions;
+static std::unordered_set<uint64_t> greenRedLightCompletedTaskIds;
+static std::unordered_set<int> greenRedLightKilledPlayers;
+
+static float GreenRedLightRandomDuration() {
+    return 6.f + (float)(std::rand() % 5);
+}
+
+static void GreenRedLightSendMessage(const std::string& message) {
+    if (*Game::pLocalPlayer != nullptr)
+        PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(message), NULL);
+}
+
+static void GreenRedLightFinish(GameOverReason__Enum reason) {
+    if (State.GreenRedLightEnding) return;
+    State.GreenRedLightEnding = true;
+    State.rpcQueue.push(new RpcEndGame(reason));
+}
+
+static void GreenRedLightResetRuntime() {
+    greenRedLightRuntimeStarted = false;
+    greenRedLightNextPhase = 0.f;
+    greenRedLightShortSabotageEnd = 0.f;
+    greenRedLightInitialPlayers = 0;
+    greenRedLightCompletedTasks = 0;
+    greenRedLightTaskTarget = 0;
+    greenRedLightSurvivorTarget = 1;
+    greenRedLightLastPositions.clear();
+    greenRedLightCompletedTaskIds.clear();
+    greenRedLightKilledPlayers.clear();
+    State.GreenRedLightIsGreen = true;
+    State.GreenRedLightEnding = false;
+}
+
+static void GreenRedLightStartRuntime() {
+    greenRedLightRuntimeStarted = true;
+    greenRedLightInitialPlayers = (int)GetAllPlayerControl().size();
+    greenRedLightTaskTarget = std::max(0, greenRedLightInitialPlayers - 1);
+    greenRedLightSurvivorTarget = std::clamp(greenRedLightInitialPlayers - 2, 1, 4);
+    greenRedLightCompletedTasks = 0;
+    greenRedLightCompletedTaskIds.clear();
+    greenRedLightKilledPlayers.clear();
+    greenRedLightLastPositions.clear();
+    State.GreenRedLightIsGreen = true;
+    State.GreenRedLightEnding = false;
+    greenRedLightNextPhase = Time_get_time(NULL) + GreenRedLightRandomDuration();
+    GreenRedLightSendMessage("GREEN LIGHT! Move and do tasks");
+    for (auto player : GetAllPlayerControl()) {
+        if (player != nullptr)
+            greenRedLightLastPositions[player->fields.PlayerId] = GetTrueAdjustedPosition(player);
+    }
+}
+
+static void GreenRedLightCheckWinConditions() {
+    if (!IsHost() || State.GreenRedLightEnding) return;
+    int livingCrewmates = 0;
+    for (auto player : GetAllPlayerControl()) {
+        if (player == nullptr || player == *Game::pLocalPlayer) continue;
+        auto data = GetPlayerData(player);
+        if (data == nullptr || data->fields.Disconnected || data->fields.IsDead) continue;
+        if (data->fields.RoleType == RoleTypes__Enum::ImpostorGhost) continue;
+        ++livingCrewmates;
+    }
+    if (livingCrewmates <= greenRedLightSurvivorTarget) {
+        GreenRedLightFinish((GameOverReason__Enum)0);
+        return;
+    }
+    if (greenRedLightTaskTarget > 0 && greenRedLightCompletedTasks >= greenRedLightTaskTarget)
+        GreenRedLightFinish((GameOverReason__Enum)1);
+}
+
+static void GreenRedLightUpdate() {
+    if (!State.GreenRedLightMode || !IsHost() || !IsInGame()) {
+        if (greenRedLightRuntimeStarted && !IsInGame()) GreenRedLightResetRuntime();
+        return;
+    }
+    if (!greenRedLightRuntimeStarted) {
+        GreenRedLightStartRuntime();
+        return;
+    }
+    if (State.GreenRedLightEnding) return;
+
+    const float now = Time_get_time(NULL);
+    if (now >= greenRedLightNextPhase) {
+        State.GreenRedLightIsGreen = !State.GreenRedLightIsGreen;
+        greenRedLightNextPhase = now + GreenRedLightRandomDuration();
+        if (State.GreenRedLightIsGreen) {
+            GreenRedLightSendMessage("GREEN LIGHT! Move and do tasks");
+            RepairSabotage(*Game::pLocalPlayer);
+            greenRedLightShortSabotageEnd = 0.f;
+        }
+        else {
+            GreenRedLightSendMessage("RED LIGHT! Stop moving.");
+            State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::LifeSupp, 128));
+            if (State.mapType == Settings::MapType::Pb)
+                State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::Laboratory, 128));
+            else if (State.mapType == Settings::MapType::Airship) {
+                State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::HeliSabotage, 128));
+                State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::HeliSabotage, 129));
+            }
+            else
+                State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::Reactor, 128));
+            State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::Electrical, 128));
+            greenRedLightShortSabotageEnd = now + 1.f;
+        }
+    }
+
+    if (!State.GreenRedLightIsGreen && greenRedLightShortSabotageEnd > 0.f && now >= greenRedLightShortSabotageEnd) {
+        State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::LifeSupp, 16));
+        if (State.mapType == Settings::MapType::Pb)
+            State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::Laboratory, 16));
+        else if (State.mapType == Settings::MapType::Airship) {
+            State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::HeliSabotage, 16));
+            State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::HeliSabotage, 17));
+        }
+        else
+            State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::Reactor, 16));
+        greenRedLightShortSabotageEnd = 0.f;
+    }
+
+    for (auto player : GetAllPlayerControl()) {
+        if (player == nullptr) continue;
+        auto data = GetPlayerData(player);
+        if (data == nullptr || data->fields.Disconnected || data->fields.IsDead) continue;
+        if (player == *Game::pLocalPlayer || data->fields.RoleType == RoleTypes__Enum::ImpostorGhost) continue;
+
+        const int playerId = (int)player->fields.PlayerId;
+        const Vector2 position = GetTrueAdjustedPosition(player);
+        auto previous = greenRedLightLastPositions.find(playerId);
+        if (previous != greenRedLightLastPositions.end() && !State.GreenRedLightIsGreen &&
+            (position.x != previous->second.x || position.y != previous->second.y) &&
+            greenRedLightKilledPlayers.insert(playerId).second) {
+            State.rpcQueue.push(new RpcMurderPlayer(*Game::pLocalPlayer, player));
+        }
+        greenRedLightLastPositions[playerId] = position;
+    }
+    GreenRedLightCheckWinConditions();
+}
+
 void dPlayerControl_CompleteTask(PlayerControl* __this, uint32_t idx, MethodInfo* method) {
     if (State.ShowHookLogs) Log.HookDebug("Hook dPlayerControl_CompleteTask executed", false);
     try {
@@ -35,6 +181,18 @@ void dPlayerControl_CompleteTask(PlayerControl* __this, uint32_t idx, MethodInfo
 
         if (!taskType.has_value() && State.Enable_SMAC && State.SMAC_CheckTaskCompletion && IsInGame() && __this != *Game::pLocalPlayer) {
             SMAC_OnCheatDetected(__this, "Abnormal Task Completion (Invalid Task ID)");
+        }
+
+        if (State.GreenRedLightMode && IsHost() && IsInGame() && __this != *Game::pLocalPlayer) {
+            if (!State.GreenRedLightIsGreen) return;
+            auto data = GetPlayerData(__this);
+            if (data != nullptr && !data->fields.IsDead && taskType.has_value()) {
+                uint64_t taskKey = (uint64_t(__this->fields.PlayerId) << 32) | uint64_t(idx);
+                if (greenRedLightCompletedTaskIds.insert(taskKey).second) {
+                    ++greenRedLightCompletedTasks;
+                    GreenRedLightCheckWinConditions();
+                }
+            }
         }
 
         synchronized(Replay::replayEventMutex) {
@@ -137,6 +295,9 @@ void dPlayerControl_FixedUpdate(PlayerControl* __this, MethodInfo* method) {
             auto playerData = GetPlayerData(__this);
             auto localData = GetPlayerData(*Game::pLocalPlayer);
             if (!playerData || !localData) return;
+
+            if (__this == *Game::pLocalPlayer && IsHost())
+                GreenRedLightUpdate();
 
             if (Object_1_IsNull((Object_1*)__this->fields.cosmetics)) return;
 
