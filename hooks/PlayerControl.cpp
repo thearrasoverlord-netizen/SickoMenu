@@ -27,152 +27,6 @@ struct PlayerActivityInfo {
 
 std::unordered_map<int, PlayerActivityInfo> playerActivityMap;
 
-static bool localTestBotsSpawned = false;
-static std::vector<PlayerControl*> localTestBots;
-static PlayerControl* localTestBotsOriginalLocalPlayer = nullptr;
-
-// PlayerControl.Start() sets LocalPlayer for any object whose OwnerId matches
-// the local client. Local test dummies can accidentally satisfy that check in
-// LocalGame, so preserve the actual player and restore it before camera/gameplay
-// updates use the static LocalPlayer reference.
-void RestoreLocalTestBotsLocalPlayer() {
-    if (!localTestBotsOriginalLocalPlayer) return;
-    if (!IsInLobby() && !IsInGame()) {
-        localTestBotsOriginalLocalPlayer = nullptr;
-        return;
-    }
-    if (Game::pLocalPlayer && *Game::pLocalPlayer != localTestBotsOriginalLocalPlayer)
-        *Game::pLocalPlayer = localTestBotsOriginalLocalPlayer;
-}
-static Vector2 localTestBotTargets[4]{};
-static float localTestBotNextMove[4]{};
-
-static bool LocalTestBotsContextValid() {
-    if (!IsHost() || !(IsInLobby() || IsInGame()) || !*Game::pAmongUsClient)
-        return false;
-    return (*Game::pAmongUsClient)->fields._.NetworkMode == NetworkModes__Enum::LocalGame &&
-        GameOptions().GetGameMode() == GameModes__Enum::HideNSeek;
-}
-
-static void LocalTestBotsUpdate() {
-    if (!LocalTestBotsContextValid()) {
-        // The game session owns the lifetime of its spawned dummy objects.
-        // Only clear our local references after leaving that session.
-        if (!IsInLobby() && !IsInGame()) {
-            localTestBotsSpawned = false;
-            localTestBots.clear();
-            localTestBotsOriginalLocalPlayer = nullptr;
-        }
-        return;
-    }
-
-    auto client = *Game::pAmongUsClient;
-    auto gameData = GameData__TypeInfo && GameData__TypeInfo->static_fields
-        ? GameData__TypeInfo->static_fields->Instance : nullptr;
-    auto local = *Game::pLocalPlayer;
-    if (!gameData || !client || !local) return;
-    if (!localTestBotsOriginalLocalPlayer)
-        localTestBotsOriginalLocalPlayer = local;
-    RestoreLocalTestBotsLocalPlayer();
-    local = *Game::pLocalPlayer;
-
-    // Spawn only in the lobby. The bots then persist into the match.
-    if (State.AddLocalTestBots && IsInLobby() && !localTestBotsSpawned) {
-        for (int i = (int)localTestBots.size(); i < 4; ++i) {
-            bool used[15]{};
-            for (auto player : GetAllPlayerControl())
-                if (player && player->fields.PlayerId < 15) used[player->fields.PlayerId] = true;
-
-            int id = -1;
-            for (int candidate = 0; candidate < 15; ++candidate) {
-                if (!used[candidate]) { id = candidate; break; }
-            }
-            if (id < 0) break;
-
-            auto bot = (PlayerControl*)Object_1_Instantiate((Object*)client->fields.PlayerPrefab, NULL);
-            if (!bot) continue;
-
-            bot->fields.PlayerId = (uint8_t)id;
-            // GameData_AddDummy configures the player as a game dummy.
-            // Do not mark it notRealPlayer: that excludes it from normal gameplay.
-
-            auto basePos = Transform_get_position(Component_get_transform((Component_1*)local, NULL), NULL);
-            Vector2 spawnPos{ basePos.x + (float)(i - 1) * 0.8f, basePos.y + 1.2f };
-            Transform_set_position(Component_get_transform((Component_1*)bot, NULL),
-                Vector3{ spawnPos.x, spawnPos.y, basePos.z }, NULL);
-
-            // AddDummy is the current game's local-player registration path.
-            // Spawn the PlayerControl as a non-client character, then use the
-            // vanilla validation RPCs so its NetworkedPlayerInfo outfit/name and
-            // color are initialized consistently with normal players.
-            auto botData = GameData_AddDummy(gameData, bot, NULL);
-            if (!botData) {
-                Object_Destroy((Object_1*)bot, NULL);
-                continue;
-            }
-
-            InnerNetClient_Spawn((InnerNetClient*)client, (InnerNetObject*)bot,
-                -2, SpawnFlags__Enum::None, NULL);
-            PlayerControl_CmdCheckName(bot, convert_to_string(std::format("Test Bot {}", i + 1)), NULL);
-            PlayerControl_CmdCheckColor(bot, (uint8_t)((i + 2) % 18), NULL);
-
-            localTestBots.push_back(bot);
-            const int slot = (int)localTestBots.size() - 1;
-            localTestBotTargets[slot] = spawnPos;
-            localTestBotNextMove[slot] = Time_get_time(NULL) + 0.5f;
-        }
-        localTestBotsSpawned = localTestBots.size() >= 4;
-    }
-
-    // Turning the option off freezes existing dummies without losing their
-    // references. This prevents duplicate PlayerInfo entries if it is toggled
-    // back on during the same local session.
-    if (!State.AddLocalTestBots) {
-        for (auto bot : localTestBots) {
-            if (bot && bot->fields.MyPhysics && bot->fields.MyPhysics->fields.body)
-                Rigidbody2D_set_velocity(bot->fields.MyPhysics->fields.body, Vector2{ 0.f, 0.f }, NULL);
-        }
-        return;
-    }
-
-    const float now = Time_get_time(NULL);
-    for (int i = 0; i < (int)localTestBots.size() && i < 4; ++i) {
-        auto bot = localTestBots[i];
-        if (!bot || !bot->fields.MyPhysics || !bot->fields.MyPhysics->fields.body) continue;
-
-        // Dummies have no local joystick. Keep the normal player movement
-        // state enabled so PlayerPhysics, collisions and kill interactions work.
-        bot->fields.moveable = true;
-        auto botData = GetPlayerData(bot);
-        if (!botData || botData->fields.IsDead || botData->fields.Disconnected) {
-            Rigidbody2D_set_velocity(bot->fields.MyPhysics->fields.body, Vector2{ 0.f, 0.f }, NULL);
-            continue;
-        }
-
-        auto transform = Component_get_transform((Component_1*)bot, NULL);
-        auto pos = Transform_get_position(transform, NULL);
-        if (now >= localTestBotNextMove[i]) {
-            localTestBotTargets[i] = Vector2{
-                pos.x + (float)((std::rand() % 401) - 200) / 100.f,
-                pos.y + (float)((std::rand() % 401) - 200) / 100.f
-            };
-            localTestBotNextMove[i] = now + 1.2f + (float)(std::rand() % 20) / 10.f;
-        }
-
-        const float dx = localTestBotTargets[i].x - pos.x;
-        const float dy = localTestBotTargets[i].y - pos.y;
-        const float distance = std::sqrt(dx * dx + dy * dy);
-        if (distance > 0.12f) {
-            constexpr float botSpeed = 1.25f;
-            Rigidbody2D_set_velocity(bot->fields.MyPhysics->fields.body,
-                Vector2{ dx / distance * botSpeed, dy / distance * botSpeed }, NULL);
-        }
-        else {
-            Rigidbody2D_set_velocity(bot->fields.MyPhysics->fields.body, Vector2{ 0.f, 0.f }, NULL);
-        }
-    }
-}
-
 static bool greenRedLightRuntimeStarted = false;
 static float greenRedLightNextPhase = 0.f;
 static float greenRedLightShortSabotageEnd = 0.f;
@@ -437,7 +291,7 @@ void checkPlatformSpoof(PlayerControl* pc) {
 float dPlayerControl_fixedUpdateTimer = 50;
 float dPlayerControl_fixedUpdateCount = 0;
 void dPlayerControl_FixedUpdate(PlayerControl* __this, MethodInfo* method) {
-    RestoreLocalTestBotsLocalPlayer();
+    
     if (State.ShowHookLogs) Log.HookDebug("Hook dPlayerControl_FixedUpdate executed", false);
     try {
         dPlayerControl_fixedUpdateTimer = round(1.f / Time_get_fixedDeltaTime(nullptr));
@@ -449,7 +303,7 @@ void dPlayerControl_FixedUpdate(PlayerControl* __this, MethodInfo* method) {
 
             if (__this == *Game::pLocalPlayer && IsHost()) {
                 GreenRedLightUpdate();
-                LocalTestBotsUpdate();
+                
             }
 
             if (Object_1_IsNull((Object_1*)__this->fields.cosmetics)) return;
