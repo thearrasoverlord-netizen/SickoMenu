@@ -1297,6 +1297,23 @@ void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, M
     catch (...) {
         LOG_ERROR("Exception occurred in PlayerControl_MurderPlayer (PlayerControl)");
     }
+    // Capture Exfestation eligibility BEFORE vanilla processes the kill.
+    // Hide & Seek can update the victim's role/death state during MurderPlayer,
+    // so checking for a living hider only after the original call is unreliable.
+    bool exfestationConvertVictim = false;
+    if (IsHost() && !State.PanicMode && State.ExfestationMode &&
+        GameOptions().HasOptions() &&
+        GameOptions().GetGameMode() == GameModes__Enum::HideNSeek &&
+        target != nullptr &&
+        (static_cast<int32_t>(resultFlags) & static_cast<int32_t>(MurderResultFlags__Enum::Succeeded))) {
+        auto killerData = GetPlayerData(__this);
+        auto victimData = GetPlayerData(target);
+        exfestationConvertVictim =
+            killerData != nullptr && !killerData->fields.IsDead && PlayerIsImpostor(killerData) &&
+            victimData != nullptr && !victimData->fields.Disconnected &&
+            !victimData->fields.IsDead && !PlayerIsImpostor(victimData);
+    }
+
     PlayerControl_MurderPlayer(__this, target, resultFlags, method);
 
     // Shape N' Shift: after a confirmed Hide and Seek kill, disguise the seeker
@@ -1326,20 +1343,12 @@ void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, M
         }
     }
 
-    // Exfestation: revive a successfully eliminated hider and convert them into a seeker.
-    if (IsHost() && State.ExfestationMode && GameOptions().HasOptions() &&
-        GameOptions().GetGameMode() == GameModes__Enum::HideNSeek && target != nullptr &&
-        (static_cast<int32_t>(resultFlags) & static_cast<int32_t>(MurderResultFlags__Enum::Succeeded))) {
-        auto killerData = GetPlayerData(__this);
-        auto convertedData = GetPlayerData(target);
-        if (killerData != nullptr && !killerData->fields.IsDead && PlayerIsImpostor(killerData) &&
-            convertedData != nullptr && convertedData->fields.IsDead &&
-            convertedData->fields.RoleType != RoleTypes__Enum::ImpostorGhost) {
-            PlayerControl_Revive(target, NULL);
-            PlayerControl_RpcSetRole(target, RoleTypes__Enum::Impostor, true, NULL);
-            PlayerControl_SetKillTimer(target, GameOptions().GetKillCooldown(), NULL);
-            LOG_DEBUG("Exfestation: revived and converted a hider into an impostor");
-        }
+    // Exfestation: every successfully eliminated hider revives and joins the seeker team.
+    if (exfestationConvertVictim && target != nullptr) {
+        PlayerControl_Revive(target, NULL);
+        PlayerControl_RpcSetRole(target, RoleTypes__Enum::Impostor, true, NULL);
+        PlayerControl_SetKillTimer(target, GameOptions().GetKillCooldown(), NULL);
+        LOG_DEBUG("Exfestation: revived and converted a hider into an impostor");
     }
 
     if (!State.PanicMode && State.ReportOnMurder && (!(__this == *Game::pLocalPlayer || PlayerIsImpostor(GetPlayerData(*Game::pLocalPlayer))) || !State.PreventSelfReport)) {
