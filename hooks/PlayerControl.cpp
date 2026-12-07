@@ -1448,7 +1448,7 @@ void dPlayerControl_HandleRpc(PlayerControl* __this, uint8_t callId, MessageRead
             return;
         HandleRpc(__this, callId, reader);
         SMAC_HandleRpc(__this, callId, reader);
-        /*if (!State.PanicMode && IsHost() && State.TournamentMode && !(State.DisableMeetings || (State.BattleRoyale || State.TaskSpeedrun)) && callId == (uint8_t)RpcCalls__Enum::ReportDeadBody) {
+        /*if (!State.PanicMode && IsHost() && State.TournamentMode && !(State.DisableMeetings || State.GreenRedLightMode || State.BattleRoyale || State.TaskSpeedrun) && callId == (uint8_t)RpcCalls__Enum::ReportDeadBody) {
             for (auto p : GetAllPlayerControl()) {
                 if (p != *Game::pLocalPlayer) {
                     auto playerData = GetPlayerData(p);
@@ -1464,7 +1464,7 @@ void dPlayerControl_HandleRpc(PlayerControl* __this, uint8_t callId, MessageRead
         if (Object_1_IsNull((Object_1*)*Game::pShipStatus) &&
                 (callId == (uint8_t)RpcCalls__Enum::CloseDoorsOfType || callId == (uint8_t)RpcCalls__Enum::UpdateSystem))
             return;
-        if (IsHost() && ((((!State.PanicMode && State.DisableMeetings) || (State.BattleRoyale || State.TaskSpeedrun)) &&
+        if (IsHost() && ((((!State.PanicMode && (State.DisableMeetings || State.GreenRedLightMode)) || (State.BattleRoyale || State.TaskSpeedrun)) &&
             (callId == (uint8_t)RpcCalls__Enum::ReportDeadBody || callId == (uint8_t)RpcCalls__Enum::StartMeeting)) ||
             ((State.DisableSabotages || (State.BattleRoyale || State.TaskSpeedrun)) &&
                 ((callId == (uint8_t)RpcCalls__Enum::CloseDoorsOfType && State.mapType != Settings::MapType::Hq) || callId == (uint8_t)RpcCalls__Enum::UpdateSystem))))
