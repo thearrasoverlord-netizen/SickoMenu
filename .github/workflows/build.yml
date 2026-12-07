@@ -30,9 +30,24 @@ jobs:
             exit 1
           }
 
-          $machine = (dumpbin /headers $dll | Select-String "8664 machine (x64)" | Select-Object -First 1)
-          if (!$machine) {
-            Write-Error "SickoMenu.dll is not an x64 binary."
+          # Read the PE machine field directly; dumpbin is not guaranteed to be on PATH.
+          $bytes = [System.IO.File]::ReadAllBytes($dll)
+          if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            Write-Error "SickoMenu.dll is not a valid Windows PE file."
+            exit 1
+          }
+
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ($peOffset -lt 0 -or ($peOffset + 6) -gt $bytes.Length -or
+              $bytes[$peOffset] -ne 0x50 -or $bytes[$peOffset + 1] -ne 0x45 -or
+              $bytes[$peOffset + 2] -ne 0x00 -or $bytes[$peOffset + 3] -ne 0x00) {
+            Write-Error "SickoMenu.dll has an invalid PE header."
+            exit 1
+          }
+
+          $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          if ($machine -ne 0x8664) {
+            Write-Error ("SickoMenu.dll is not x64. PE machine: 0x{0:X4}" -f $machine)
             exit 1
           }
 
