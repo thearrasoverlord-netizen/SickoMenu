@@ -98,7 +98,7 @@ static void LocalTestBotsUpdate() {
         const float dy = localTestBotTargets[i].y - pos.y;
         const float distance = std::sqrt(dx * dx + dy * dy);
         if (distance > 0.08f) {
-            const float step = std::min(0.025f, distance);
+            const float step = (std::min)(0.025f, distance);
             Transform_set_position(transform, Vector3{ pos.x + dx / distance * step,
                 pos.y + dy / distance * step, pos.z }, NULL);
         }
