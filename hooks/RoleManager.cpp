@@ -11,12 +11,24 @@ static int preChosenImpCount = 0;
 void dRoleManager_SelectRoles(RoleManager* __this, MethodInfo* method) {
 	if (State.ShowHookLogs) Log.HookDebug("Hook dRoleManager_SelectRoles executed", false);
 	if (State.GreenRedLightMode && IsHost()) {
+		// Let vanilla finish its role assignment first, then override it for this mode.
+		RoleManager_SelectRoles(__this, method);
+
+		auto localPlayer = *Game::pLocalPlayer;
+		if (localPlayer == nullptr) return;
+
+		// Exfestation has exactly one Impostor: the host. Explicitly override
+		// every connected player's vanilla role so no previous Impostor remains.
 		for (auto player : GetAllPlayerControl()) {
 			if (player == nullptr) continue;
-			PlayerControl_RpcSetRole(player,
-				player == *Game::pLocalPlayer ? RoleTypes__Enum::Impostor : RoleTypes__Enum::Crewmate,
-				false, NULL);
+			auto data = GetPlayerData(player);
+			if (data == nullptr || data->fields.Disconnected) continue;
+			PlayerControl_RpcSetRole(player, RoleTypes__Enum::Crewmate, true, NULL);
 		}
+
+		// Assign the host last, using canOverrideRole=true as other Among Us
+		// mods do when forcing a role after RoleManager.SelectRoles.
+		PlayerControl_RpcSetRole(localPlayer, RoleTypes__Enum::Impostor, true, NULL);
 		return;
 	}
 	if (State.DisableRoleManager) return RoleManager_SelectRoles(__this, method);
