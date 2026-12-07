@@ -142,6 +142,7 @@ public:
     bool DisableKills = false;
     bool BattleRoyale = false;
     bool TaskSpeedrun = false;
+    bool GreenRedLightMode = false;
     float SpeedrunTimer = 0.f;
     bool SpeedrunOver = false;
     int GameMode = 0;
