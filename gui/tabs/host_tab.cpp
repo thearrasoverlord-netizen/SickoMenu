@@ -74,6 +74,9 @@ namespace HostTab {
         int impostors = 1, commonTasks = 1, longTasks = 1, shortTasks = 1;
         std::array<std::pair<int, int>, 11> roles{};
         bool disableMeetings = false, noGameEnd = false, disableSabotages = false;
+        bool disableComms = false, disableReactor = false, disableOxygen = false;
+        bool disableLightSwitches = false, autoRepairSabotage = false;
+        std::unordered_set<int> disabledSabotageTypes;
     };
     static GreenRedLightOriginalOptions greenRedLightOriginal;
 
@@ -103,6 +106,12 @@ namespace HostTab {
                 greenRedLightOriginal.disableMeetings = State.DisableMeetings;
                 greenRedLightOriginal.noGameEnd = State.NoGameEnd;
                 greenRedLightOriginal.disableSabotages = State.DisableSabotages;
+                greenRedLightOriginal.disableComms = State.DisableComms;
+                greenRedLightOriginal.disableReactor = State.DisableReactor;
+                greenRedLightOriginal.disableOxygen = State.DisableOxygen;
+                greenRedLightOriginal.disableLightSwitches = State.DisableLightSwitches;
+                greenRedLightOriginal.autoRepairSabotage = State.AutoRepairSabotage;
+                greenRedLightOriginal.disabledSabotageTypes = State.DisabledSabotageTypes;
                 greenRedLightOriginal.captured = true;
             }
             options.SetFloat(app::FloatOptionNames__Enum::PlayerSpeedMod, 1.f)
@@ -116,6 +125,12 @@ namespace HostTab {
             State.DisableMeetings = true;
             State.NoGameEnd = true;
             State.DisableSabotages = false;
+            State.DisableComms = false;
+            State.DisableReactor = false;
+            State.DisableOxygen = false;
+            State.DisableLightSwitches = false;
+            State.AutoRepairSabotage = false;
+            State.DisabledSabotageTypes.clear();
         }
         else if (greenRedLightOriginal.captured) {
             options.SetFloat(app::FloatOptionNames__Enum::PlayerSpeedMod, greenRedLightOriginal.speed)
@@ -130,6 +145,12 @@ namespace HostTab {
             State.DisableMeetings = greenRedLightOriginal.disableMeetings;
             State.NoGameEnd = greenRedLightOriginal.noGameEnd;
             State.DisableSabotages = greenRedLightOriginal.disableSabotages;
+            State.DisableComms = greenRedLightOriginal.disableComms;
+            State.DisableReactor = greenRedLightOriginal.disableReactor;
+            State.DisableOxygen = greenRedLightOriginal.disableOxygen;
+            State.DisableLightSwitches = greenRedLightOriginal.disableLightSwitches;
+            State.AutoRepairSabotage = greenRedLightOriginal.autoRepairSabotage;
+            State.DisabledSabotageTypes = greenRedLightOriginal.disabledSabotageTypes;
             greenRedLightOriginal.captured = false;
         }
         SyncAllSettings();
