@@ -596,15 +596,30 @@ namespace HostTab {
                     State.Save();
 
                 if (IsInLobby()) {
+                    const bool isHideAndSeek = GameOptions().GetGameMode() == GameModes__Enum::HideNSeek;
+                    if (!isHideAndSeek && State.ShapeNShiftMode)
+                        State.ShapeNShiftMode = false;
+
                     std::vector<const char*> GAMEMODES = { "Default", "Task Speedrun", "Green/Red Light" };
-                    if (State.DisableHostAnticheat) GAMEMODES.push_back("Battle Royale");
+                    int battleRoyaleIndex = -1;
+                    if (State.DisableHostAnticheat) {
+                        battleRoyaleIndex = (int)GAMEMODES.size();
+                        GAMEMODES.push_back("Battle Royale");
+                    }
+                    int shapeNShiftIndex = -1;
+                    if (isHideAndSeek) {
+                        shapeNShiftIndex = (int)GAMEMODES.size();
+                        GAMEMODES.push_back("Shape N' Shift");
+                    }
+
                     int maxIndex = (int)GAMEMODES.size() - 1;
                     State.GameMode = std::clamp(State.GameMode, 0, maxIndex);
                     if (CustomListBoxInt("Game Mode", &State.GameMode, GAMEMODES, 100 * State.dpiScale)) {
                         bool wasGreenRedLight = State.GreenRedLightMode;
                         State.TaskSpeedrun = (State.GameMode == 1);
                         State.GreenRedLightMode = (State.GameMode == 2);
-                        State.BattleRoyale = (State.DisableHostAnticheat && State.GameMode == 3);
+                        State.BattleRoyale = (battleRoyaleIndex >= 0 && State.GameMode == battleRoyaleIndex);
+                        State.ShapeNShiftMode = (shapeNShiftIndex >= 0 && State.GameMode == shapeNShiftIndex);
                         if (State.GreenRedLightMode != wasGreenRedLight)
                             ConfigureGreenRedLight(State.GreenRedLightMode);
                         State.Save();
