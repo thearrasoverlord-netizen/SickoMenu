@@ -609,6 +609,11 @@ namespace HostTab {
                     int shapeNShiftIndex = -1;
                     int exfestationIndex = -1;
                     if (isHideAndSeek) {
+                        const bool isLocalGame = *Game::pAmongUsClient &&
+                            (*Game::pAmongUsClient)->fields._.NetworkMode == NetworkModes__Enum::LocalGame;
+                        if (isLocalGame && ToggleButton("If Local: Add 4 bots", &State.AddLocalTestBots))
+                            State.Save();
+                        if (!isLocalGame) State.AddLocalTestBots = false;
                         shapeNShiftIndex = (int)GAMEMODES.size();
                         GAMEMODES.push_back("Shape N' Shift");
                         exfestationIndex = (int)GAMEMODES.size();
