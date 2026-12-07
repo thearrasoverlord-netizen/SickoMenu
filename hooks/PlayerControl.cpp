@@ -13,6 +13,7 @@
 #include <optional>
 #include "logger.h"
 #include <cstdlib>
+#include <cmath>
 
 using namespace std::chrono;
 
@@ -32,7 +33,7 @@ static Vector2 localTestBotTargets[4]{};
 static float localTestBotNextMove[4]{};
 
 static bool LocalTestBotsAllowed() {
-    if (!State.AddLocalTestBots || !IsHost() || !IsInLobby() || !*Game::pAmongUsClient)
+    if (!State.AddLocalTestBots || !IsHost() || !(IsInLobby() || IsInGame()) || !*Game::pAmongUsClient)
         return false;
     return (*Game::pAmongUsClient)->fields._.NetworkMode == NetworkModes__Enum::LocalGame &&
         GameOptions().GetGameMode() == GameModes__Enum::HideNSeek;
