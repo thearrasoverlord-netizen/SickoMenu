@@ -29,7 +29,7 @@ Vector3 dCamera_ScreenToWorldPoint(Camera* __this, Vector3 position, MethodInfo*
 }
 
 void dFollowerCamera_Update(FollowerCamera* __this, MethodInfo* method) {
-	RestoreLocalTestBotsLocalPlayer();
+	
 	if (State.ShowHookLogs) Log.HookDebug("Hook dFollowerCamera_Update executed", false);
 	try {
 		if (!State.PanicMode) {
