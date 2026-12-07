@@ -1346,10 +1346,23 @@ void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, M
 
     // Exfestation: every successfully eliminated hider revives and joins the seeker team.
     if (exfestationConvertVictim && target != nullptr) {
+        // Hide & Seek can assign CrewmateGhost during the kill. Revive first,
+        // then update the host's local RoleManager state directly before
+        // broadcasting the role change to every client.
         PlayerControl_Revive(target, NULL);
+        if (Game::RoleManager.IsInstanceExists()) {
+            RoleManager_SetRole(
+                Game::RoleManager.GetInstance(),
+                target,
+                RoleTypes__Enum::Impostor,
+                NULL);
+        }
         PlayerControl_RpcSetRole(target, RoleTypes__Enum::Impostor, true, NULL);
         PlayerControl_SetKillTimer(target, GameOptions().GetKillCooldown(), NULL);
-        LOG_DEBUG("Exfestation: revived and converted a hider into an impostor");
+        auto convertedData = GetPlayerData(target);
+        LOG_DEBUG(std::format(
+            "Exfestation: revived player; role after conversion = {}",
+            convertedData != nullptr ? static_cast<int>(convertedData->fields.RoleType) : -1).c_str());
     }
 
     if (!State.PanicMode && State.ReportOnMurder && (!(__this == *Game::pLocalPlayer || PlayerIsImpostor(GetPlayerData(*Game::pLocalPlayer))) || !State.PreventSelfReport)) {
