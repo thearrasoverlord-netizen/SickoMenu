@@ -1326,8 +1326,11 @@ void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, M
     if (IsHost() && State.ExfestationMode && GameOptions().HasOptions() &&
         GameOptions().GetGameMode() == GameModes__Enum::HideNSeek && target != nullptr &&
         (static_cast<int32_t>(resultFlags) & static_cast<int32_t>(MurderResultFlags__Enum::Succeeded))) {
+        auto killerData = GetPlayerData(__this);
         auto convertedData = GetPlayerData(target);
-        if (convertedData != nullptr && convertedData->fields.IsDead) {
+        if (killerData != nullptr && !killerData->fields.IsDead && PlayerIsImpostor(killerData) &&
+            convertedData != nullptr && convertedData->fields.IsDead &&
+            convertedData->fields.RoleType != RoleTypes__Enum::ImpostorGhost) {
             PlayerControl_Revive(target, NULL);
             PlayerControl_RpcSetRole(target, RoleTypes__Enum::Impostor, true, NULL);
             PlayerControl_SetKillTimer(target, GameOptions().GetKillCooldown(), NULL);
