@@ -105,7 +105,7 @@ static void GreenRedLightCheckWinConditions() {
 
 static void GreenRedLightUpdate() {
     if (!State.GreenRedLightMode || !IsHost() || !IsInGame()) {
-        if (greenRedLightRuntimeStarted && !IsInGame()) GreenRedLightResetRuntime();
+        if (greenRedLightRuntimeStarted && (!State.GreenRedLightMode || !IsInGame())) GreenRedLightResetRuntime();
         return;
     }
     if (!greenRedLightRuntimeStarted) {
