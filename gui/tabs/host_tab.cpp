@@ -68,6 +68,72 @@ namespace HostTab {
         if (IsInLobby()) State.lobbyRpcQueue.push(new RpcSyncSettings());
     }
 
+    struct GreenRedLightOriginalOptions {
+        bool captured = false;
+        float speed = 1.f, crewVision = 1.f, impostorVision = 1.f;
+        int impostors = 1, commonTasks = 1, longTasks = 1, shortTasks = 1;
+        std::array<std::pair<int, int>, 10> roles{};
+        bool disableMeetings = false, noGameEnd = false, disableSabotages = false;
+    };
+    static GreenRedLightOriginalOptions greenRedLightOriginal;
+
+    static void ConfigureGreenRedLight(bool enabled) {
+        if (!IsHost() || !GameOptions().HasOptions()) return;
+        GameOptions options;
+        static const app::RoleTypes__Enum roles[] = {
+            app::RoleTypes__Enum::Scientist, app::RoleTypes__Enum::Engineer,
+            app::RoleTypes__Enum::GuardianAngel, app::RoleTypes__Enum::Shapeshifter,
+            app::RoleTypes__Enum::Noisemaker, app::RoleTypes__Enum::Phantom,
+            app::RoleTypes__Enum::Tracker, app::RoleTypes__Enum::Detective,
+            app::RoleTypes__Enum::Viper, app::RoleTypes__Enum::Judge
+        };
+        auto roleOptions = options.GetRoleOptions();
+        if (enabled) {
+            if (!greenRedLightOriginal.captured) {
+                greenRedLightOriginal.speed = options.GetFloat(app::FloatOptionNames__Enum::PlayerSpeedMod);
+                greenRedLightOriginal.crewVision = options.GetFloat(app::FloatOptionNames__Enum::CrewLightMod);
+                greenRedLightOriginal.impostorVision = options.GetFloat(app::FloatOptionNames__Enum::ImpostorLightMod);
+                greenRedLightOriginal.impostors = options.GetNumImpostors();
+                greenRedLightOriginal.commonTasks = options.GetInt(app::Int32OptionNames__Enum::NumCommonTasks);
+                greenRedLightOriginal.longTasks = options.GetInt(app::Int32OptionNames__Enum::NumLongTasks);
+                greenRedLightOriginal.shortTasks = options.GetInt(app::Int32OptionNames__Enum::NumShortTasks);
+                for (size_t i = 0; i < std::size(roles); ++i)
+                    greenRedLightOriginal.roles[i] = { roleOptions.GetNumPerGame(roles[i]), roleOptions.GetChancePerGame(roles[i]) };
+                greenRedLightOriginal.disableMeetings = State.DisableMeetings;
+                greenRedLightOriginal.noGameEnd = State.NoGameEnd;
+                greenRedLightOriginal.disableSabotages = State.DisableSabotages;
+                greenRedLightOriginal.captured = true;
+            }
+            options.SetFloat(app::FloatOptionNames__Enum::PlayerSpeedMod, 1.f)
+                .SetFloat(app::FloatOptionNames__Enum::CrewLightMod, 1.f)
+                .SetFloat(app::FloatOptionNames__Enum::ImpostorLightMod, 1.f)
+                .SetInt(app::Int32OptionNames__Enum::NumImpostors, 1)
+                .SetInt(app::Int32OptionNames__Enum::NumCommonTasks, 1)
+                .SetInt(app::Int32OptionNames__Enum::NumLongTasks, 0)
+                .SetInt(app::Int32OptionNames__Enum::NumShortTasks, 0);
+            for (auto role : roles) roleOptions.SetRoleRate(role, 0, 0);
+            State.DisableMeetings = true;
+            State.NoGameEnd = true;
+            State.DisableSabotages = false;
+        }
+        else if (greenRedLightOriginal.captured) {
+            options.SetFloat(app::FloatOptionNames__Enum::PlayerSpeedMod, greenRedLightOriginal.speed)
+                .SetFloat(app::FloatOptionNames__Enum::CrewLightMod, greenRedLightOriginal.crewVision)
+                .SetFloat(app::FloatOptionNames__Enum::ImpostorLightMod, greenRedLightOriginal.impostorVision)
+                .SetInt(app::Int32OptionNames__Enum::NumImpostors, greenRedLightOriginal.impostors)
+                .SetInt(app::Int32OptionNames__Enum::NumCommonTasks, greenRedLightOriginal.commonTasks)
+                .SetInt(app::Int32OptionNames__Enum::NumLongTasks, greenRedLightOriginal.longTasks)
+                .SetInt(app::Int32OptionNames__Enum::NumShortTasks, greenRedLightOriginal.shortTasks);
+            for (size_t i = 0; i < std::size(roles); ++i)
+                roleOptions.SetRoleRate(roles[i], greenRedLightOriginal.roles[i].first, greenRedLightOriginal.roles[i].second);
+            State.DisableMeetings = greenRedLightOriginal.disableMeetings;
+            State.NoGameEnd = greenRedLightOriginal.noGameEnd;
+            State.DisableSabotages = greenRedLightOriginal.disableSabotages;
+            greenRedLightOriginal.captured = false;
+        }
+        SyncAllSettings();
+    }
+
     const ptrdiff_t GetRoleCount(RoleType role, bool excludeSelf)
     {
         if (excludeSelf) {
@@ -513,9 +579,12 @@ namespace HostTab {
                     int maxIndex = (int)GAMEMODES.size() - 1;
                     State.GameMode = std::clamp(State.GameMode, 0, maxIndex);
                     if (CustomListBoxInt("Game Mode", &State.GameMode, GAMEMODES, 100 * State.dpiScale)) {
+                        bool wasGreenRedLight = State.GreenRedLightMode;
                         State.TaskSpeedrun = (State.GameMode == 1);
                         State.GreenRedLightMode = (State.GameMode == 2);
                         State.BattleRoyale = (State.DisableHostAnticheat && State.GameMode == 3);
+                        if (State.GreenRedLightMode != wasGreenRedLight)
+                            ConfigureGreenRedLight(State.GreenRedLightMode);
                         State.Save();
                     }
 
