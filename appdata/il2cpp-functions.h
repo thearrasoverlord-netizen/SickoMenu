@@ -26,6 +26,7 @@ DO_APP_FUNC(void, SceneManager_Internal_ActiveSceneChanged, (Scene previousActiv
 DO_APP_FUNC(void, SceneManager_LoadScene, (String* sceneName, MethodInfo* method), "UnityEngine.CoreModule, System.Void UnityEngine.SceneManagement.SceneManager::LoadScene(System.String)");
 DO_APP_FUNC(Vector3, Transform_get_position, (Transform* __this, MethodInfo* method), "UnityEngine.CoreModule, UnityEngine.Vector3 UnityEngine.Transform::get_position()");
 DO_APP_FUNC(void, Transform_set_position, (Transform* __this, Vector3 value, MethodInfo* method), "UnityEngine.CoreModule, System.Void UnityEngine.Transform::set_position(UnityEngine.Vector3)");
+DO_APP_FUNC(void, Rigidbody2D_set_velocity, (Rigidbody2D* __this, Vector2 value, MethodInfo* method), "UnityEngine.Physics2DModule, System.Void UnityEngine.Rigidbody2D::set_velocity(UnityEngine.Vector2)");
 DO_APP_FUNC(Vector3, Transform_get_localPosition, (Transform* __this, MethodInfo* method), "UnityEngine.CoreModule, UnityEngine.Vector3 UnityEngine.Transform::get_localPosition()");
 DO_APP_FUNC(Vector3, Transform_get_localScale, (Transform* __this, MethodInfo* method), "UnityEngine.CoreModule, UnityEngine.Vector3 UnityEngine.Transform::get_localScale()");
 DO_APP_FUNC(void, Transform_set_localScale, (Transform* __this, Vector3 value, MethodInfo* method), "UnityEngine.CoreModule, System.Void UnityEngine.Transform::set_localScale(UnityEngine.Vector3)");
