@@ -2144,7 +2144,7 @@ void dInnerNetClient_EnqueueDisconnect(InnerNetClient* __this, DisconnectReasons
 
 void dGameManager_RpcEndGame(GameManager* __this, GameOverReason__Enum endReason, bool showAd, MethodInfo* method) {
     if (State.ShowHookLogs) Log.HookDebug("Hook dGameManager_RpcEndGame executed", false);
-    if (!State.PanicMode && IsHost() && (State.NoGameEnd || State.GameMode != 0) && !State.GreenRedLightEnding)
+    if (!State.PanicMode && IsHost() && (State.NoGameEnd || State.GameMode != 0) && !State.GreenRedLightEnding && !State.ShapeNShiftMode)
         return;
     GameManager_RpcEndGame(__this, endReason, showAd, method);
 }
