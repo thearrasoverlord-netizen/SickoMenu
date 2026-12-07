@@ -508,13 +508,14 @@ namespace HostTab {
                     State.Save();
 
                 if (IsInLobby()) {
-                    std::vector<const char*> GAMEMODES = { "Default", "Task Speedrun" };
-                    if (State.DisableHostAnticheat) GAMEMODES = { "Default", "Task Speedrun", "Battle Royale" };
-                    int maxIndex = State.DisableHostAnticheat ? 2 : 1;
+                    std::vector<const char*> GAMEMODES = { "Default", "Task Speedrun", "Green/Red Light" };
+                    if (State.DisableHostAnticheat) GAMEMODES.push_back("Battle Royale");
+                    int maxIndex = (int)GAMEMODES.size() - 1;
                     State.GameMode = std::clamp(State.GameMode, 0, maxIndex);
                     if (CustomListBoxInt("Game Mode", &State.GameMode, GAMEMODES, 100 * State.dpiScale)) {
                         State.TaskSpeedrun = (State.GameMode == 1);
-                        State.BattleRoyale = (State.DisableHostAnticheat && State.GameMode == 2);
+                        State.GreenRedLightMode = (State.GameMode == 2);
+                        State.BattleRoyale = (State.DisableHostAnticheat && State.GameMode == 3);
                         State.Save();
                     }
 
