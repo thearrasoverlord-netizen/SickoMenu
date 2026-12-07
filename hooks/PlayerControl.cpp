@@ -69,8 +69,9 @@ static void GreenRedLightResetRuntime() {
 static void GreenRedLightStartRuntime() {
     greenRedLightRuntimeStarted = true;
     greenRedLightInitialPlayers = (int)GetAllPlayerControl().size();
-    greenRedLightTaskTarget = std::max(0, greenRedLightInitialPlayers - 1);
-    greenRedLightSurvivorTarget = std::clamp(greenRedLightInitialPlayers - 2, 1, 4);
+    greenRedLightTaskTarget = greenRedLightInitialPlayers > 1 ? greenRedLightInitialPlayers - 1 : 0;
+    const int survivorThreshold = greenRedLightInitialPlayers - 2;
+    greenRedLightSurvivorTarget = survivorThreshold < 1 ? 1 : (survivorThreshold > 4 ? 4 : survivorThreshold);
     greenRedLightCompletedTasks = 0;
     greenRedLightCompletedTaskIds.clear();
     greenRedLightKilledPlayers.clear();
