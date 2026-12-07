@@ -2,6 +2,9 @@ name: Build Project
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/exfestation-from-green-red-light
 
 jobs:
   build:
