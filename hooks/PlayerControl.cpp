@@ -1162,6 +1162,16 @@ void dPlayerControl_OnGameStart(PlayerControl* __this, MethodInfo* method) {
         LOG_ERROR("Exception occurred in PlayerControl_OnGameStart (PlayerControl)");
     }
     PlayerControl_OnGameStart(__this, method);
+
+    // Exfestation: vanilla Hide & Seek may finish applying its roles during
+    // OnGameStart. Re-apply the host seeker role AFTER vanilla initialization.
+    if (IsHost() && State.ExfestationMode && __this == *Game::pLocalPlayer &&
+        GameOptions().HasOptions() &&
+        GameOptions().GetGameMode() == GameModes__Enum::HideNSeek) {
+        PlayerControl_RpcSetRole(__this, RoleTypes__Enum::Impostor, true, NULL);
+        PlayerControl_SetKillTimer(__this, GameOptions().GetKillCooldown(), NULL);
+        LOG_DEBUG("Exfestation: assigned host as the initial impostor after game start");
+    }
 }
 
 void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, MurderResultFlags__Enum resultFlags, MethodInfo* method)
