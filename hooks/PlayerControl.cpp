@@ -1573,7 +1573,7 @@ void dGameObject_SetActive(GameObject* __this, bool value, MethodInfo* method)
 void dPlayerControl_CmdReportDeadBody(PlayerControl* __this, NetworkedPlayerInfo* target, MethodInfo* method) {
     if (State.ShowHookLogs) Log.HookDebug("Hook dPlayerControl_CmdReportDeadBody executed", false);
     try {
-        if (!State.PanicMode && IsHost() && (State.DisableMeetings || (State.BattleRoyale || State.TaskSpeedrun))) {
+        if (!State.PanicMode && IsHost() && (State.DisableMeetings || State.GreenRedLightMode || State.BattleRoyale || State.TaskSpeedrun)) {
             return;
         }
     }
@@ -1586,7 +1586,7 @@ void dPlayerControl_CmdReportDeadBody(PlayerControl* __this, NetworkedPlayerInfo
 void dPlayerControl_RpcStartMeeting(PlayerControl* __this, NetworkedPlayerInfo* target, MethodInfo* method) {
     if (State.ShowHookLogs) Log.HookDebug("Hook dPlayerControl_RpcStartMeeting executed", false);
     try {
-        if (!State.PanicMode && IsHost() && (State.DisableMeetings || (State.BattleRoyale || State.TaskSpeedrun))) {
+        if (!State.PanicMode && IsHost() && (State.DisableMeetings || State.GreenRedLightMode || State.BattleRoyale || State.TaskSpeedrun)) {
             return;
         }
     }
