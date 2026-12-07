@@ -1307,7 +1307,9 @@ void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, M
             for (auto candidate : GetAllPlayerControl()) {
                 if (candidate == nullptr || candidate == __this) continue;
                 auto candidateData = GetPlayerData(candidate);
-                if (candidateData == nullptr || candidateData->fields.Disconnected || candidateData->fields.IsDead)
+                // Dead players remain valid disguise targets (including ghosts).
+                // Only disconnected or unavailable players are excluded.
+                if (candidateData == nullptr || candidateData->fields.Disconnected)
                     continue;
                 disguiseTargets.push_back(candidate);
             }
