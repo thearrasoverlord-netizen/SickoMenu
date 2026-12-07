@@ -29,6 +29,21 @@ std::unordered_map<int, PlayerActivityInfo> playerActivityMap;
 
 static bool localTestBotsSpawned = false;
 static std::vector<PlayerControl*> localTestBots;
+static PlayerControl* localTestBotsOriginalLocalPlayer = nullptr;
+
+// PlayerControl.Start() sets LocalPlayer for any object whose OwnerId matches
+// the local client. Local test dummies can accidentally satisfy that check in
+// LocalGame, so preserve the actual player and restore it before camera/gameplay
+// updates use the static LocalPlayer reference.
+void RestoreLocalTestBotsLocalPlayer() {
+    if (!localTestBotsOriginalLocalPlayer) return;
+    if (!IsInLobby() && !IsInGame()) {
+        localTestBotsOriginalLocalPlayer = nullptr;
+        return;
+    }
+    if (Game::pLocalPlayer && *Game::pLocalPlayer != localTestBotsOriginalLocalPlayer)
+        *Game::pLocalPlayer = localTestBotsOriginalLocalPlayer;
+}
 static Vector2 localTestBotTargets[4]{};
 static float localTestBotNextMove[4]{};
 
@@ -46,6 +61,7 @@ static void LocalTestBotsUpdate() {
         if (!IsInLobby() && !IsInGame()) {
             localTestBotsSpawned = false;
             localTestBots.clear();
+            localTestBotsOriginalLocalPlayer = nullptr;
         }
         return;
     }
@@ -55,6 +71,10 @@ static void LocalTestBotsUpdate() {
         ? GameData__TypeInfo->static_fields->Instance : nullptr;
     auto local = *Game::pLocalPlayer;
     if (!gameData || !client || !local) return;
+    if (!localTestBotsOriginalLocalPlayer)
+        localTestBotsOriginalLocalPlayer = local;
+    RestoreLocalTestBotsLocalPlayer();
+    local = *Game::pLocalPlayer;
 
     // Spawn only in the lobby. The bots then persist into the match.
     if (State.AddLocalTestBots && IsInLobby() && !localTestBotsSpawned) {
@@ -81,9 +101,10 @@ static void LocalTestBotsUpdate() {
             Transform_set_position(Component_get_transform((Component_1*)bot, NULL),
                 Vector3{ spawnPos.x, spawnPos.y, basePos.z }, NULL);
 
-            // Match SickoMenu's vanilla dummy-spawn pattern: AddDummy registers
-            // the player data and owner -2 keeps the dummy independent from the
-            // local client's PlayerControl/camera ownership.
+            // AddDummy is the current game's local-player registration path.
+            // Spawn the PlayerControl as a non-client character, then use the
+            // vanilla validation RPCs so its NetworkedPlayerInfo outfit/name and
+            // color are initialized consistently with normal players.
             auto botData = GameData_AddDummy(gameData, bot, NULL);
             if (!botData) {
                 Object_Destroy((Object_1*)bot, NULL);
@@ -92,8 +113,8 @@ static void LocalTestBotsUpdate() {
 
             InnerNetClient_Spawn((InnerNetClient*)client, (InnerNetObject*)bot,
                 -2, SpawnFlags__Enum::None, NULL);
-            PlayerControl_RpcSetName(bot, convert_to_string(std::format("Test Bot {}", i + 1)), NULL);
-            PlayerControl_RpcSetColor(bot, (uint8_t)((i + 2) % 18), NULL);
+            PlayerControl_CmdCheckName(bot, convert_to_string(std::format("Test Bot {}", i + 1)), NULL);
+            PlayerControl_CmdCheckColor(bot, (uint8_t)((i + 2) % 18), NULL);
 
             localTestBots.push_back(bot);
             const int slot = (int)localTestBots.size() - 1;
@@ -416,6 +437,7 @@ void checkPlatformSpoof(PlayerControl* pc) {
 float dPlayerControl_fixedUpdateTimer = 50;
 float dPlayerControl_fixedUpdateCount = 0;
 void dPlayerControl_FixedUpdate(PlayerControl* __this, MethodInfo* method) {
+    RestoreLocalTestBotsLocalPlayer();
     if (State.ShowHookLogs) Log.HookDebug("Hook dPlayerControl_FixedUpdate executed", false);
     try {
         dPlayerControl_fixedUpdateTimer = round(1.f / Time_get_fixedDeltaTime(nullptr));
