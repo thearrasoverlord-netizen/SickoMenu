@@ -10,6 +10,15 @@ static int preChosenImpCount = 0;
 
 void dRoleManager_SelectRoles(RoleManager* __this, MethodInfo* method) {
 	if (State.ShowHookLogs) Log.HookDebug("Hook dRoleManager_SelectRoles executed", false);
+	if (State.GreenRedLightMode && IsHost()) {
+		for (auto player : GetAllPlayerControl()) {
+			if (player == nullptr) continue;
+			PlayerControl_RpcSetRole(player,
+				player == *Game::pLocalPlayer ? RoleTypes__Enum::Impostor : RoleTypes__Enum::Crewmate,
+				false, NULL);
+		}
+		return;
+	}
 	if (State.DisableRoleManager) return RoleManager_SelectRoles(__this, method);
 	std::vector<uint8_t> assignedPlayers;
 	GameOptions options;
