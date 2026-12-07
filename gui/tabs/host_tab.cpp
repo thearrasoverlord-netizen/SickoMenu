@@ -76,7 +76,7 @@ namespace HostTab {
         bool disableMeetings = false, noGameEnd = false, disableSabotages = false;
         bool disableComms = false, disableReactor = false, disableOxygen = false;
         bool disableLightSwitches = false, autoRepairSabotage = false;
-        std::unordered_set<int> disabledSabotageTypes;
+        std::set<int> disabledSabotageTypes;
     };
     static GreenRedLightOriginalOptions greenRedLightOriginal;
 
