@@ -7,6 +7,119 @@
 #include "toasts.hpp"
 #include "console.hpp"
 #include <regex>
+#include <sstream>
+#include <cstdlib>
+#include <iomanip>
+#include <cmath>
+
+#include <winhttp.h>
+#include "json.hpp"
+#pragma comment(lib, "winhttp.lib")
+
+static std::wstring Utf8ToWide(const std::string& value) {
+	if (value.empty()) return {};
+	int size = MultiByteToWideChar(CP_UTF8, 0, value.c_str(), (int)value.size(), nullptr, 0);
+	std::wstring result(size, L'\0');
+	MultiByteToWideChar(CP_UTF8, 0, value.c_str(), (int)value.size(), result.data(), size);
+	return result;
+}
+
+static std::string WideToUtf8(const std::wstring& value) {
+	if (value.empty()) return {};
+	int size = WideCharToMultiByte(CP_UTF8, 0, value.c_str(), (int)value.size(), nullptr, 0, nullptr, nullptr);
+	std::string result(size, '\0');
+	WideCharToMultiByte(CP_UTF8, 0, value.c_str(), (int)value.size(), result.data(), size, nullptr, nullptr);
+	return result;
+}
+
+static std::string UrlEncode(const std::string& value) {
+	static const char hex[] = "0123456789ABCDEF";
+	std::string out;
+	for (unsigned char c : value) {
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~') out += (char)c;
+		else if (c == ' ') out += "%20";
+		else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
+	}
+	return out;
+}
+
+static bool HttpRequest(const std::wstring& host, const std::wstring& path, const wchar_t* method,
+	const std::wstring& headers, const std::string& body, std::string& response) {
+	HINTERNET session = WinHttpOpen(L"TheSickMenu/19.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	if (!session) return false;
+	WinHttpSetTimeouts(session, 5000, 5000, 8000, 8000);
+	HINTERNET connection = WinHttpConnect(session, host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+	if (!connection) { WinHttpCloseHandle(session); return false; }
+	HINTERNET request = WinHttpOpenRequest(connection, method, path.c_str(), nullptr,
+		WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+	if (!request) { WinHttpCloseHandle(connection); WinHttpCloseHandle(session); return false; }
+	std::wstring allHeaders = headers + L"Accept: application/json\r\n";
+	BOOL sent = WinHttpSendRequest(request, allHeaders.c_str(), (DWORD)-1L,
+		body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)body.data(),
+		(DWORD)body.size(), (DWORD)body.size(), 0);
+	bool ok = sent && WinHttpReceiveResponse(request, nullptr);
+	DWORD status = 0, statusSize = sizeof(status);
+	if (ok) {
+		WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+			WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
+		ok = status >= 200 && status < 300;
+	}
+	if (ok) {
+		DWORD available = 0;
+		do {
+			available = 0;
+			if (!WinHttpQueryDataAvailable(request, &available)) { ok = false; break; }
+			if (available == 0) break;
+			std::string chunk(available, '\0');
+			DWORD downloaded = 0;
+			if (!WinHttpReadData(request, chunk.data(), available, &downloaded)) { ok = false; break; }
+			chunk.resize(downloaded);
+			response += chunk;
+			if (response.size() > 65536) { ok = false; break; }
+		} while (available > 0);
+	}
+	WinHttpCloseHandle(request);
+	WinHttpCloseHandle(connection);
+	WinHttpCloseHandle(session);
+	return ok;
+}
+
+static bool TranslateWithMyMemory(const std::string& text, const std::string& target, std::string& translated) {
+	std::string response;
+	std::wstring path = Utf8ToWide("/get?q=" + UrlEncode(text) + "&langpair=es%7C" + UrlEncode(target));
+	if (!HttpRequest(L"api.mymemory.translated.net", path, L"GET", L"", "", response)) return false;
+	try {
+		auto data = nlohmann::json::parse(response);
+		translated = data.at("responseData").at("translatedText").get<std::string>();
+		return !translated.empty();
+	}
+	catch (...) { return false; }
+}
+
+static bool AskSMAI(const std::string& prompt, const std::string& playerId, std::string& answer) {
+	char token[2048]{};
+	DWORD tokenSize = GetEnvironmentVariableA("BOT_API_TOKEN", token, sizeof(token));
+	if (tokenSize == 0 || tokenSize >= sizeof(token)) return false;
+	nlohmann::json payload = {
+		{"player_id", playerId},
+		{"question", prompt},
+		{"history", nlohmann::json::array()},
+		{"player_memory", nlohmann::json::object()},
+		{"web_search", true}
+	};
+	std::string response;
+	std::wstring headers = L"Content-Type: application/json\r\nX-Bot-Token: " + Utf8ToWide(token) + L"\r\n";
+	if (!HttpRequest(L"smai-backend-88so.onrender.com", L"/ai", L"POST", headers, payload.dump(), response)) return false;
+	try {
+		auto data = nlohmann::json::parse(response);
+		answer = data.at("answer").get<std::string>();
+		return !answer.empty();
+	}
+	catch (...) { return false; }
+}
+
 
 static float copyNotificationTimer = 0.f;
 static bool isTextCut = false;
@@ -340,7 +453,6 @@ static const Settings::ChatPreset* FindChatPresetByName(const std::string& lower
 }
 
 static bool HandleChatCommand(PlayerControl* actor, const std::string& message) {
-	if (!State.Mod_EnableModeration) return false;
 	if (message.empty() || message[0] != '/') return false;
 	bool isLocal = (actor == *Game::pLocalPlayer);
 
@@ -361,6 +473,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	"/kick", "/kickc", "/ban", "/banc",
 	"/warn", "/warnc", "/unwarn", "/unwarnc", "/checkwarns",
 	"/callmeeting", "/endmeeting", "/start", "/end",
+	"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai",
 	};
 
 	if (!KNOWN_COMMANDS.count(cmd) && cmd != "/preset") {
@@ -388,8 +501,176 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	if (!KNOWN_COMMANDS.count(cmd)) return false;
 
 	auto localWarn = [&](const std::string& text) {
-		if (isLocal) ChatController_AddChatWarning(Game::HudManager.GetInstance()->fields.Chat, convert_to_string(text), NULL);
+		if (isLocal) PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(text), NULL);
 		};
+
+	// TheSickMenu local utility commands. Remote players cannot execute local utilities.
+	if (cmd == "/8ball" || cmd == "/8br" || cmd == "/rnd" || cmd == "/selfinf" || cmd == "/tl" || cmd == "/ai") {
+		if (!isLocal) return false;
+
+		auto parseQuoted = [&](const std::string& input, std::string& value) -> bool {
+			if (input.size() < 2 || input.front() != '"' || input.back() != '"') return false;
+			value = input.substr(1, input.size() - 2);
+			return !value.empty();
+		};
+
+		auto localPlayerName = [&]() -> std::string {
+			auto pd = GetPlayerData(actor);
+			return pd != NULL ? convert_from_string(NetworkedPlayerInfo_get_PlayerName(pd, NULL)) : "Player";
+		};
+
+		if (cmd == "/8ball" || cmd == "/8br") {
+			std::string question;
+			if (!parseQuoted(rawArgs, question)) {
+				localWarn("Usage: " + cmd + " \"Question\"");
+			}
+			else {
+				static const std::vector<std::string> answers = {
+					"Claro que SI",
+					"Claro que no...",
+					"¿No?",
+					"Lo dudo pero, si...",
+					"Busque en internet, y sí...",
+					"Si, pero modo subjetivo",
+					"N o p e",
+					"¿Sabes? No lo se...",
+					"Esa pregunta no tiene sentido",
+					"Pregunta otra vez wey",
+					"Si digo que si, es no",
+					"*finge diciendo que no*",
+					"*finge diciendo que si*",
+					"XDD si"
+				};
+
+				size_t answerIndex = 0;
+				if (cmd == "/8ball") {
+					// FNV-1a makes the answer stable for the same exact question.
+					uint32_t hash = 2166136261u;
+					for (unsigned char ch : question) {
+						hash ^= ch;
+						hash *= 16777619u;
+					}
+					answerIndex = hash % answers.size();
+				}
+				else {
+					answerIndex = (size_t)randi(0, (int)answers.size() - 1);
+				}
+
+				localWarn(localPlayerName() + " pregunto: \"" + question +
+					"\"\nRespuesta bola magica: \"" + answers[answerIndex] + "\"");
+			}
+		}
+		else if (cmd == "/rnd") {
+			size_t comma = rawArgs.find(',');
+			if (comma == std::string::npos) {
+				localWarn("Usage: /rnd <min>, <max> [true|false]");
+			}
+			else {
+				std::string minText = trim(rawArgs.substr(0, comma));
+				std::istringstream right(trim(rawArgs.substr(comma + 1)));
+				std::string maxText, decimalText, extra;
+				right >> maxText;
+				right >> decimalText;
+				right >> extra;
+				try {
+					size_t usedMin = 0, usedMax = 0;
+					double minValue = std::stod(minText, &usedMin);
+					double maxValue = std::stod(maxText, &usedMax);
+					bool decimal = false;
+					bool validFlag = decimalText.empty() || strToLower(decimalText) == "true" || strToLower(decimalText) == "false";
+					if (usedMin != minText.size() || usedMax != maxText.size() || !validFlag || !extra.empty() ||
+						minValue > maxValue || minValue < -1000000.0 || maxValue > 1000000.0) {
+						localWarn("Usage: /rnd <min>, <max> [true|false]");
+					}
+					else {
+						decimal = strToLower(decimalText) == "true";
+						double value = minValue + (maxValue - minValue) * ((double)std::rand() / (double)RAND_MAX);
+						std::ostringstream output;
+						if (decimal) {
+							output << std::fixed << std::setprecision(2) << value;
+							std::string formatted = output.str();
+							while (formatted.find('.') != std::string::npos && formatted.back() == '0') formatted.pop_back();
+							if (!formatted.empty() && formatted.back() == '.') formatted.pop_back();
+							localWarn(formatted);
+						}
+						else {
+							long long low = (long long)std::ceil(minValue);
+							long long high = (long long)std::floor(maxValue);
+							if (low > high) localWarn("The range contains no whole numbers.");
+							else localWarn(std::to_string(low + (long long)(std::rand() % (unsigned long long)(high - low + 1))));
+						}
+					}
+				}
+				catch (...) {
+					localWarn("Usage: /rnd <min>, <max> [true|false]");
+				}
+			}
+		}
+
+		else if (cmd == "/tl") {
+			size_t split = rawArgs.find(' ');
+			std::string language = split == std::string::npos ? "" : strToLower(trim(rawArgs.substr(0, split)));
+			std::string quoted = split == std::string::npos ? "" : trim(rawArgs.substr(split + 1));
+			std::string sourceText;
+			if (!parseQuoted(quoted, sourceText) || language.empty()) {
+				localWarn("Usage: /tl <langcode|rnd> \"Message\"");
+			}
+			else {
+				static const std::vector<std::string> languages = {
+					"en", "fr", "de", "it", "pt", "ja", "ko", "ru", "zh", "nl", "pl", "sv", "tr", "ar", "uk", "hi"
+				};
+				if (language == "rnd") language = languages[(size_t)randi(0, (int)languages.size() - 1)];
+				std::string translated;
+				if (TranslateWithMyMemory(sourceText, language, translated))
+					localWarn("Translation (" + language + "): " + translated);
+				else
+					localWarn("Translation failed. Check the language code or internet connection.");
+			}
+		}
+		else if (cmd == "/ai") {
+			if (rawArgs.empty()) {
+				localWarn("Usage: /ai <prompt>");
+			}
+			else {
+				auto pd = GetPlayerData(actor);
+				std::string playerId = pd != NULL ? std::to_string(actor->fields.PlayerId) : "unknown";
+				std::string answer;
+				if (AskSMAI(rawArgs, playerId, answer)) {
+					if (answer.size() > 120) answer.resize(120);
+					PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(answer), NULL);
+				}
+				else {
+					localWarn("SMAI request failed. Set BOT_API_TOKEN as an environment variable and try again.");
+				}
+			}
+		}
+
+		else if (cmd == "/selfinf") {
+			std::string requested = trim(rawArgs);
+			PlayerControl* target = actor;
+			if (!requested.empty() && strToLower(requested) != "self") {
+				target = ResolveTargetByName(strToLower(requested));
+			}
+			if (target == NULL) {
+				localWarn("Could not find exactly one matching player.");
+			}
+			else {
+				NetworkedPlayerInfo* playerData = GetPlayerData(target);
+				if (playerData == NULL) {
+					localWarn("Player information is not available right now.");
+				}
+				else {
+					std::string playerName = convert_from_string(NetworkedPlayerInfo_get_PlayerName(playerData, NULL));
+					std::string status = playerData->fields.IsDead ? "Dead" : "Alive";
+					localWarn("Player info\nName: " + playerName +
+						"\nPlayer ID: " + std::to_string(target->fields.PlayerId) + "\nStatus: " + status);
+				}
+			}
+		}
+		return true;
+	}
+
+	if (!State.Mod_EnableModeration) return true;
 
 	if (cmd == "/color" || cmd == "/colour") {
 		if (PlayerHasPermission(actor, "color")) {
@@ -655,7 +936,7 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 				"/help", "/h", "/cmds", "/color", "/colour", "/sicko", "/r", "/rules", "/s", "/start", "/end",
 				"/kick", "/kickc", "/ban", "/banc",
 				"/warn", "/w", "/warnc", "/unwarn", "/uw", "/unwarnc", "/checkwarns", "/cw",
-				"/callmeeting", "/endmeeting",
+				"/callmeeting", "/endmeeting", "/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai",
 			};
 			std::string firstWordLower = strToLower(message.substr(0, message.find(' ')));
 			bool isRecognizedCommand = KNOWN_COMMAND_WORDS.count(firstWordLower) > 0;
@@ -1202,8 +1483,15 @@ void dChatController_SendFreeChat(ChatController* __this, MethodInfo* method) {
 			return; //we don't want the chat to know we're using "aum"
 		}
 
-		if (IsHost() && chatText[0] == '/') {
-			if (HandleChatCommand(*Game::pLocalPlayer, chatText)) return;
+		if (chatText[0] == '/') {
+			std::string localCommand = strToLower(chatText.substr(0, chatText.find(' ')));
+			static const std::set<std::string> LOCAL_UTILITY_COMMANDS = {
+				"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai"
+			};
+			// Local utility commands run on every client; host-only moderation commands remain host-gated.
+			if (IsHost() || LOCAL_UTILITY_COMMANDS.count(localCommand) > 0) {
+				if (HandleChatCommand(*Game::pLocalPlayer, chatText)) return;
+			}
 		}
 
 		// Added as an extension to the "Whitelisted Players Only" feature and other commands
