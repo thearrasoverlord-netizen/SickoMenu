@@ -10,7 +10,7 @@ static int preChosenImpCount = 0;
 
 void dRoleManager_SelectRoles(RoleManager* __this, MethodInfo* method) {
 	if (State.ShowHookLogs) Log.HookDebug("Hook dRoleManager_SelectRoles executed", false);
-	if ((State.GreenRedLightMode || State.ExfestationMode) && IsHost()) {
+	if (State.GreenRedLightMode && IsHost()) {
 		// Let vanilla finish its role assignment first, then override it for this mode.
 		RoleManager_SelectRoles(__this, method);
 
