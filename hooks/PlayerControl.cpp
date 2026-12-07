@@ -26,6 +26,84 @@ struct PlayerActivityInfo {
 
 std::unordered_map<int, PlayerActivityInfo> playerActivityMap;
 
+static bool localTestBotsSpawned = false;
+static std::vector<PlayerControl*> localTestBots;
+static Vector2 localTestBotTargets[4]{};
+static float localTestBotNextMove[4]{};
+
+static bool LocalTestBotsAllowed() {
+    if (!State.AddLocalTestBots || !IsHost() || !IsInLobby() || !*Game::pAmongUsClient)
+        return false;
+    return (*Game::pAmongUsClient)->fields._.NetworkMode == NetworkModes__Enum::LocalGame &&
+        GameOptions().GetGameMode() == GameModes__Enum::HideNSeek;
+}
+
+static void LocalTestBotsUpdate() {
+    if (!LocalTestBotsAllowed()) {
+        localTestBotsSpawned = false;
+        localTestBots.clear();
+        return;
+    }
+
+    auto client = *Game::pAmongUsClient;
+    auto gameData = GameData__TypeInfo && GameData__TypeInfo->static_fields
+        ? GameData__TypeInfo->static_fields->Instance : nullptr;
+    auto local = *Game::pLocalPlayer;
+    if (!gameData || !client || !local) return;
+
+    if (!localTestBotsSpawned) {
+        localTestBotsSpawned = true;
+        for (int i = 0; i < 4; ++i) {
+            bool used[15]{};
+            for (auto player : GetAllPlayerControl())
+                if (player && player->fields.PlayerId < 15) used[player->fields.PlayerId] = true;
+            int id = -1;
+            for (int candidate = 0; candidate < 15; ++candidate)
+                if (!used[candidate]) { id = candidate; break; }
+            if (id < 0) break;
+
+            auto bot = (PlayerControl*)Object_1_Instantiate((Object*)client->fields.PlayerPrefab, NULL);
+            if (!bot) continue;
+            bot->fields.PlayerId = (uint8_t)id;
+            bot->fields.isDummy = true;
+            auto basePos = Transform_get_position(Component_get_transform((Component_1*)local, NULL), NULL);
+            Vector2 spawnPos{ basePos.x + (float)(i - 1) * 0.8f, basePos.y + 1.2f };
+            Transform_set_position(Component_get_transform((Component_1*)bot, NULL),
+                Vector3{ spawnPos.x, spawnPos.y, basePos.z }, NULL);
+            GameData_AddDummy(gameData, bot, NULL);
+            InnerNetClient_Spawn((InnerNetClient*)client, (InnerNetObject*)bot, -2,
+                SpawnFlags__Enum::None, NULL);
+            PlayerControl_RpcSetName(bot, convert_to_string(std::format("Test Bot {}", i + 1)), NULL);
+            PlayerControl_RpcSetColor(bot, (uint8_t)((i + 2) % 18), NULL);
+            localTestBots.push_back(bot);
+            localTestBotTargets[i] = spawnPos;
+            localTestBotNextMove[i] = Time_get_time(NULL) + 0.5f;
+        }
+    }
+
+    const float now = Time_get_time(NULL);
+    for (int i = 0; i < (int)localTestBots.size() && i < 4; ++i) {
+        auto bot = localTestBots[i];
+        if (!bot) continue;
+        if (now >= localTestBotNextMove[i]) {
+            auto pos = Transform_get_position(Component_get_transform((Component_1*)bot, NULL), NULL);
+            localTestBotTargets[i] = Vector2{ pos.x + (float)((std::rand() % 200) - 100) / 100.f,
+                pos.y + (float)((std::rand() % 200) - 100) / 100.f };
+            localTestBotNextMove[i] = now + 1.0f + (float)(std::rand() % 20) / 10.f;
+        }
+        auto transform = Component_get_transform((Component_1*)bot, NULL);
+        auto pos = Transform_get_position(transform, NULL);
+        const float dx = localTestBotTargets[i].x - pos.x;
+        const float dy = localTestBotTargets[i].y - pos.y;
+        const float distance = std::sqrt(dx * dx + dy * dy);
+        if (distance > 0.08f) {
+            const float step = std::min(0.025f, distance);
+            Transform_set_position(transform, Vector3{ pos.x + dx / distance * step,
+                pos.y + dy / distance * step, pos.z }, NULL);
+        }
+    }
+}
+
 static bool greenRedLightRuntimeStarted = false;
 static float greenRedLightNextPhase = 0.f;
 static float greenRedLightShortSabotageEnd = 0.f;
@@ -299,8 +377,10 @@ void dPlayerControl_FixedUpdate(PlayerControl* __this, MethodInfo* method) {
             auto localData = GetPlayerData(*Game::pLocalPlayer);
             if (!playerData || !localData) return;
 
-            if (__this == *Game::pLocalPlayer && IsHost())
+            if (__this == *Game::pLocalPlayer && IsHost()) {
                 GreenRedLightUpdate();
+                LocalTestBotsUpdate();
+            }
 
             if (Object_1_IsNull((Object_1*)__this->fields.cosmetics)) return;
 
