@@ -1,6 +1,7 @@
 #include "pch-il2cpp.h"
 #include "_hooks.h"
 #include "game.h"
+#include "utility.h"
 #include "state.hpp"
 #include "toasts.hpp"
 #include "console.hpp"
@@ -1293,6 +1294,31 @@ void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, M
         LOG_ERROR("Exception occurred in PlayerControl_MurderPlayer (PlayerControl)");
     }
     PlayerControl_MurderPlayer(__this, target, resultFlags, method);
+
+    // Shape N' Shift: after a confirmed Hide and Seek kill, disguise the seeker
+    // as a random living player. The host performs the vanilla shapeshift RPC.
+    if (IsHost() && !State.PanicMode && State.ShapeNShiftMode &&
+        GameOptions().GetGameMode() == GameModes__Enum::HideNSeek &&
+        (static_cast<int32_t>(resultFlags) & static_cast<int32_t>(MurderResultFlags__Enum::Succeeded)) &&
+        __this != nullptr && target != nullptr) {
+        auto killerData = GetPlayerData(__this);
+        if (killerData != nullptr && !killerData->fields.IsDead && PlayerIsImpostor(killerData)) {
+            std::vector<PlayerControl*> disguiseTargets;
+            for (auto candidate : GetAllPlayerControl()) {
+                if (candidate == nullptr || candidate == __this) continue;
+                auto candidateData = GetPlayerData(candidate);
+                if (candidateData == nullptr || candidateData->fields.Disconnected || candidateData->fields.IsDead)
+                    continue;
+                disguiseTargets.push_back(candidate);
+            }
+
+            if (!disguiseTargets.empty()) {
+                const int randomIndex = GenerateRandomNumber(0, static_cast<int>(disguiseTargets.size()) - 1);
+                State.rpcQueue.push(new RpcShapeshiftAsHost(
+                    __this, PlayerSelection(disguiseTargets[randomIndex]), true));
+            }
+        }
+    }
 
     if (!State.PanicMode && State.ReportOnMurder && (!(__this == *Game::pLocalPlayer || PlayerIsImpostor(GetPlayerData(*Game::pLocalPlayer))) || !State.PreventSelfReport)) {
         PlayerControl_CmdReportDeadBody(*Game::pLocalPlayer, GetPlayerData(target), nullptr);
