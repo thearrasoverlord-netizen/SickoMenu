@@ -145,6 +145,7 @@ public:
     bool GreenRedLightMode = false;
     bool ShapeNShiftMode = false;
     bool ExfestationMode = false;
+    bool AddLocalTestBots = false;
     bool GreenRedLightIsGreen = true;
     bool GreenRedLightEnding = false;
     float SpeedrunTimer = 0.f;
