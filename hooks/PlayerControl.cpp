@@ -1322,6 +1322,19 @@ void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, M
         }
     }
 
+    // Exfestation: revive a successfully eliminated hider and convert them into a seeker.
+    if (IsHost() && State.ExfestationMode && GameOptions().HasOptions() &&
+        GameOptions().GetGameMode() == GameModes__Enum::HideNSeek && target != nullptr &&
+        (static_cast<int32_t>(resultFlags) & static_cast<int32_t>(MurderResultFlags__Enum::Succeeded))) {
+        auto convertedData = GetPlayerData(target);
+        if (convertedData != nullptr && convertedData->fields.IsDead) {
+            PlayerControl_Revive(target, NULL);
+            PlayerControl_RpcSetRole(target, RoleTypes__Enum::Impostor, true, NULL);
+            PlayerControl_SetKillTimer(target, GameOptions().GetKillCooldown(), NULL);
+            LOG_DEBUG("Exfestation: revived and converted a hider into an impostor");
+        }
+    }
+
     if (!State.PanicMode && State.ReportOnMurder && (!(__this == *Game::pLocalPlayer || PlayerIsImpostor(GetPlayerData(*Game::pLocalPlayer))) || !State.PreventSelfReport)) {
         PlayerControl_CmdReportDeadBody(*Game::pLocalPlayer, GetPlayerData(target), nullptr);
     }
