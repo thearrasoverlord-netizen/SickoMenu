@@ -73,18 +73,17 @@ static void LocalTestBotsUpdate() {
             if (!bot) continue;
 
             bot->fields.PlayerId = (uint8_t)id;
-            bot->fields.isDummy = true;
-            bot->fields.notRealPlayer = true;
-            bot->fields.moveable = false;
+            // GameData_AddDummy configures the player as a game dummy.
+            // Do not mark it notRealPlayer: that excludes it from normal gameplay.
 
             auto basePos = Transform_get_position(Component_get_transform((Component_1*)local, NULL), NULL);
             Vector2 spawnPos{ basePos.x + (float)(i - 1) * 0.8f, basePos.y + 1.2f };
             Transform_set_position(Component_get_transform((Component_1*)bot, NULL),
                 Vector3{ spawnPos.x, spawnPos.y, basePos.z }, NULL);
 
-            // AddDummy registers the NetworkedPlayerInfo. Give the network object
-            // to the local client, like the game's Spawn Tester path, rather than
-            // assigning owner -2 (an unowned object that can be culled).
+            // Match SickoMenu's vanilla dummy-spawn pattern: AddDummy registers
+            // the player data and owner -2 keeps the dummy independent from the
+            // local client's PlayerControl/camera ownership.
             auto botData = GameData_AddDummy(gameData, bot, NULL);
             if (!botData) {
                 Object_Destroy((Object_1*)bot, NULL);
@@ -92,7 +91,7 @@ static void LocalTestBotsUpdate() {
             }
 
             InnerNetClient_Spawn((InnerNetClient*)client, (InnerNetObject*)bot,
-                client->fields._.ClientId, SpawnFlags__Enum::None, NULL);
+                -2, SpawnFlags__Enum::None, NULL);
             PlayerControl_RpcSetName(bot, convert_to_string(std::format("Test Bot {}", i + 1)), NULL);
             PlayerControl_RpcSetColor(bot, (uint8_t)((i + 2) % 18), NULL);
 
@@ -120,9 +119,9 @@ static void LocalTestBotsUpdate() {
         auto bot = localTestBots[i];
         if (!bot || !bot->fields.MyPhysics || !bot->fields.MyPhysics->fields.body) continue;
 
-        // Keep vanilla joystick input from taking control of a dummy. Its
-        // PlayerPhysics still handles animation while this AI supplies velocity.
-        bot->fields.moveable = false;
+        // Dummies have no local joystick. Keep the normal player movement
+        // state enabled so PlayerPhysics, collisions and kill interactions work.
+        bot->fields.moveable = true;
         auto botData = GetPlayerData(bot);
         if (!botData || botData->fields.IsDead || botData->fields.Disconnected) {
             Rigidbody2D_set_velocity(bot->fields.MyPhysics->fields.body, Vector2{ 0.f, 0.f }, NULL);
