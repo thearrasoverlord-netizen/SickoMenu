@@ -78,7 +78,7 @@ static void LocalTestBotsUpdate() {
 
     // Spawn only in the lobby. The bots then persist into the match.
     if (State.AddLocalTestBots && IsInLobby() && !localTestBotsSpawned) {
-        for (int i = 0; i < 4; ++i) {
+        for (int i = (int)localTestBots.size(); i < 4; ++i) {
             bool used[15]{};
             for (auto player : GetAllPlayerControl())
                 if (player && player->fields.PlayerId < 15) used[player->fields.PlayerId] = true;
@@ -121,7 +121,7 @@ static void LocalTestBotsUpdate() {
             localTestBotTargets[slot] = spawnPos;
             localTestBotNextMove[slot] = Time_get_time(NULL) + 0.5f;
         }
-        localTestBotsSpawned = true;
+        localTestBotsSpawned = localTestBots.size() >= 4;
     }
 
     // Turning the option off freezes existing dummies without losing their
