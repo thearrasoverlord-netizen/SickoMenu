@@ -607,9 +607,15 @@ namespace HostTab {
                         GAMEMODES.push_back("Battle Royale");
                     }
                     int shapeNShiftIndex = -1;
+                    int exfestationIndex = -1;
                     if (isHideAndSeek) {
                         shapeNShiftIndex = (int)GAMEMODES.size();
                         GAMEMODES.push_back("Shape N' Shift");
+                        exfestationIndex = (int)GAMEMODES.size();
+                        GAMEMODES.push_back("Exfestation");
+                    }
+                    else {
+                        State.ExfestationMode = false;
                     }
 
                     int maxIndex = (int)GAMEMODES.size() - 1;
@@ -620,6 +626,7 @@ namespace HostTab {
                         State.GreenRedLightMode = (State.GameMode == 2);
                         State.BattleRoyale = (battleRoyaleIndex >= 0 && State.GameMode == battleRoyaleIndex);
                         State.ShapeNShiftMode = (shapeNShiftIndex >= 0 && State.GameMode == shapeNShiftIndex);
+                        State.ExfestationMode = (exfestationIndex >= 0 && State.GameMode == exfestationIndex);
                         if (State.GreenRedLightMode != wasGreenRedLight)
                             ConfigureGreenRedLight(State.GreenRedLightMode);
                         State.Save();
