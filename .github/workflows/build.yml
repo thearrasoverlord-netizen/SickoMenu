@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    name: Build SickoMenu.dll (x64 Release)
+    name: Build SickoMenu.dll (Debug x64 - Steam)
     runs-on: windows-2025
 
     steps:
@@ -19,23 +19,29 @@ jobs:
 
       - name: Build native SickoMenu.dll
         shell: cmd
-        run: MSBuild.exe SickoMenu.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143
+        run: MSBuild.exe SickoMenu.sln /m /p:Configuration=Debug /p:Platform=x64 /p:PlatformToolset=v143
 
       - name: Verify output
         shell: pwsh
         run: |
-          $dll = "x64/Release/SickoMenu.dll"
+          $dll = "x64/Debug/SickoMenu.dll"
           if (!(Test-Path $dll)) {
             Write-Error "Build output not found: $dll"
+            exit 1
+          }
+
+          $machine = (dumpbin /headers $dll | Select-String "8664 machine (x64)" | Select-Object -First 1)
+          if (!$machine) {
+            Write-Error "SickoMenu.dll is not an x64 binary."
             exit 1
           }
 
       - name: Upload SickoMenu.dll
         uses: actions/upload-artifact@v7
         with:
-          name: SickoMenu-BepInEx-DLLInjector-x64
+          name: SickoMenu-BepInEx-DLLInjector-Debug-Steam-x64
           path: |
-            x64/Release/SickoMenu.dll
+            x64/Debug/SickoMenu.dll
             LICENSE
           if-no-files-found: error
 
@@ -48,7 +54,7 @@ jobs:
       - name: Download build artifact
         uses: actions/download-artifact@v8
         with:
-          name: SickoMenu-BepInEx-DLLInjector-x64
+          name: SickoMenu-BepInEx-DLLInjector-Debug-Steam-x64
           path: release-files
 
       - name: Publish DLL release asset
