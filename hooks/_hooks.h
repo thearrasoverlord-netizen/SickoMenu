@@ -30,7 +30,6 @@ void dScreenJoystick_FixedUpdate(ScreenJoystick* __this, MethodInfo* method);
 void dMeetingHud_Awake(MeetingHud* __this, MethodInfo* method);
 void dMeetingHud_Close(MeetingHud* __this, MethodInfo* method);
 void dMeetingHud_Update(MeetingHud* __this, MethodInfo* method);
-void RestoreLocalTestBotsLocalPlayer();
 void dPlayerControl_StartMeeting(PlayerControl* __this, NetworkedPlayerInfo* target, MethodInfo* method);
 void dMeetingHud_PopulateResults(MeetingHud* __this, Il2CppArraySize* states, MethodInfo* method);
 void dPlainDoor_SetDoorway(PlainDoor* __this, bool open, MethodInfo* method);
