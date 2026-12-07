@@ -11,6 +11,7 @@
 #include <iostream>
 #include <optional>
 #include "logger.h"
+#include <cstdlib>
 
 using namespace std::chrono;
 
@@ -1403,7 +1404,7 @@ void dPlayerControl_StartMeeting(PlayerControl* __this, NetworkedPlayerInfo* tar
     if (State.ShowHookLogs) Log.HookDebug("Hook dPlayerControl_StartMeeting executed", false);
     State.BlinkPlayersTab = true;
     try {
-        if (!State.PanicMode && IsHost() && (State.DisableMeetings || (State.BattleRoyale || State.TaskSpeedrun))) {
+        if (!State.PanicMode && IsHost() && (State.DisableMeetings || State.GreenRedLightMode || State.BattleRoyale || State.TaskSpeedrun)) {
             return;
         }
 
