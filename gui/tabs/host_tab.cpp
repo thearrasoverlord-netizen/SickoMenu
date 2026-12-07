@@ -72,7 +72,7 @@ namespace HostTab {
         bool captured = false;
         float speed = 1.f, crewVision = 1.f, impostorVision = 1.f;
         int impostors = 1, commonTasks = 1, longTasks = 1, shortTasks = 1;
-        std::array<std::pair<int, int>, 10> roles{};
+        std::array<std::pair<int, int>, 11> roles{};
         bool disableMeetings = false, noGameEnd = false, disableSabotages = false;
     };
     static GreenRedLightOriginalOptions greenRedLightOriginal;
@@ -85,7 +85,8 @@ namespace HostTab {
             app::RoleTypes__Enum::GuardianAngel, app::RoleTypes__Enum::Shapeshifter,
             app::RoleTypes__Enum::Noisemaker, app::RoleTypes__Enum::Phantom,
             app::RoleTypes__Enum::Tracker, app::RoleTypes__Enum::Detective,
-            app::RoleTypes__Enum::Viper, app::RoleTypes__Enum::Judge
+            app::RoleTypes__Enum::Viper, app::RoleTypes__Enum::Judge,
+            app::RoleTypes__Enum::SpiritGuide
         };
         auto roleOptions = options.GetRoleOptions();
         if (enabled) {
