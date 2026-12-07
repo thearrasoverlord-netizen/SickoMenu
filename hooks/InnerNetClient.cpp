@@ -1457,7 +1457,7 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
                 }
                 else gradientDelay--;
             }
-            std::string watermarkText = /*State.AprilFoolsMode ? std::format(" • {} <#fb0>{}</color> <#ca08ff>[{} Mode]</color> by {}", sickoText,
+            std::string watermarkText = /*State.AprilFoolsMode ? std::format(" Â• {} <#fb0>{}</color> <#ca08ff>[{} Mode]</color> by {}", sickoText,
                 State.SickoVersion, State.DiddyPartyMode ? "Diddy Party" : (IsChatCensored() || IsStreamerMode() ? "F***son" : "Fuckson"), goatText) :*/
                 std::format(" \u2022 <b>{} {}</b> by <b>{}</b>", sickoText, versionText, goatText);
             std::string vsText = std::format("<size={}%>{}{}{}{}</color></size>",
@@ -2144,7 +2144,7 @@ void dInnerNetClient_EnqueueDisconnect(InnerNetClient* __this, DisconnectReasons
 
 void dGameManager_RpcEndGame(GameManager* __this, GameOverReason__Enum endReason, bool showAd, MethodInfo* method) {
     if (State.ShowHookLogs) Log.HookDebug("Hook dGameManager_RpcEndGame executed", false);
-    if (!State.PanicMode && IsHost() && (State.NoGameEnd || State.GameMode != 0))
+    if (!State.PanicMode && IsHost() && (State.NoGameEnd || State.GameMode != 0) && !State.GreenRedLightEnding)
         return;
     GameManager_RpcEndGame(__this, endReason, showAd, method);
 }
