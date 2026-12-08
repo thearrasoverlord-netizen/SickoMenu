@@ -1,4 +1,4 @@
-name: Build Project
+name: Build SickoMenu (Debug Steam x64)
 
 on:
   workflow_dispatch:
@@ -8,22 +8,32 @@ on:
 
 jobs:
   build:
-    name: Build Debug version.dll
+    name: Build SickoMenu.dll (Debug x64)
     runs-on: windows-2025
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Add msbuild to PATH
+      - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      - name: Build version.dll
+      - name: Build Debug x64
         shell: bash
-        run: MSBuild.exe -property:Configuration=Debug_Version -property:PlatformToolset=v143 -property:Platform=x64
+        run: MSBuild.exe SickoMenu.sln -property:Configuration=Debug -property:Platform=x64 -property:PlatformToolset=v143
 
-      - name: Upload version.dll
+      - name: Verify output
+        shell: pwsh
+        run: |
+          $dll = "x64\Debug\SickoMenu.dll"
+          if (!(Test-Path $dll)) {
+            Write-Error "Expected BepInEx plugin was not produced: $dll"
+            exit 1
+          }
+
+      - name: Upload SickoMenu.dll
         uses: actions/upload-artifact@v7
         with:
-          name: version.dll
-          path: x64\Debug_Version\version.dll
+          name: SickoMenu-Debug-Steam-x64
+          path: x64\Debug\SickoMenu.dll
+          if-no-files-found: error
