@@ -6,21 +6,21 @@ on:
     types: [published]
   #push:
     #branches: [ "main" ]
-  
+
 jobs:
   build:
     name: Build ${{ matrix.configuration }}
     runs-on: windows-2025
 
     strategy:
-      fail-fast: false # Don't cancel other jobs in the matrix if one job fails
+      fail-fast: false
       matrix:
         include:
           - configuration: Release
-            path: x64\Release
+            path: x64\\Release
 
           - configuration: Debug
-            path: x64\Debug
+            path: x64\\Debug
 
     steps:
       - name: Checkout
@@ -33,16 +33,12 @@ jobs:
         shell: bash
         run: MSBuild.exe -property:Configuration=${{ matrix.configuration }} -property:PlatformToolset=v143 -property:Platform=x64
 
-      - name: Build version.dll
-        shell: bash
-        run: MSBuild.exe -property:Configuration=${{ matrix.configuration }}_Version -property:PlatformToolset=v143 -property:Platform=x64
-
-      - name: Package
+      - name: Package SickoMenu.dll
         shell: cmd
         run: |
-          move /y "${{ matrix.path }}\SickoMenu.dll" SickoMenu.dll
-          move /y "${{ matrix.path }}_Version\version.dll" version.dll
-          tar -caf "${{ matrix.configuration }}.zip" SickoMenu.dll version.dll LICENSE
+          mkdir package
+          copy /y "${{ matrix.path }}\\SickoMenu.dll" package\\SickoMenu.dll
+          tar -caf "${{ matrix.configuration }}.zip" -C package SickoMenu.dll
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -58,7 +54,7 @@ jobs:
     steps:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
-      
+
       - name: Automatic Releases
         uses: softprops/action-gh-release@v3
         with:
