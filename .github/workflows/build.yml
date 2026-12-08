@@ -9,16 +9,13 @@ on:
 
 jobs:
   build:
-    name: Build ${{ matrix.configuration }} (Steam x64)
+    name: Build Debug (Steam x64)
     runs-on: windows-2025
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - configuration: Release
-            path: x64\\Release
-
           - configuration: Debug
             path: x64\\Debug
 
@@ -29,9 +26,9 @@ jobs:
       - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      - name: Build SickoMenu.dll (Steam x64)
+      - name: Build SickoMenu.dll (Steam x64 Debug)
         shell: bash
-        run: MSBuild.exe -property:Configuration=${{ matrix.configuration }} -property:PlatformToolset=v143 -property:Platform=x64
+        run: MSBuild.exe -property:Configuration=Debug -property:PlatformToolset=v143 -property:Platform=x64
 
       - name: Verify x64 output
         shell: pwsh
@@ -67,13 +64,13 @@ jobs:
         run: |
           mkdir package
           copy /y "${{ matrix.path }}\\SickoMenu.dll" package\\SickoMenu.dll
-          tar -caf "${{ matrix.configuration }}.zip" -C package SickoMenu.dll
+          tar -caf "Debug.zip" -C package SickoMenu.dll
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.configuration }}
-          path: ${{ matrix.configuration }}.zip
+          name: Debug
+          path: Debug.zip
           if-no-files-found: error
 
   AutoRelease:
@@ -92,5 +89,4 @@ jobs:
           prerelease: false
           generate_release_notes: true
           files: |
-            Release/Release.zip
             Debug/Debug.zip
