@@ -1,36 +1,47 @@
-name: Build SickoMenu.dll (BepInEx DLLInjector)
+name: Build Project
 
 on:
   workflow_dispatch:
   release:
     types: [published]
+  #push:
+    #branches: [ "main" ]
 
 jobs:
   build:
-    name: Build SickoMenu.dll (Debug x64 - Steam)
+    name: Build ${{ matrix.configuration }} (Steam x64)
     runs-on: windows-2025
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - configuration: Release
+            path: x64\\Release
+
+          - configuration: Debug
+            path: x64\\Debug
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Add MSBuild to PATH
+      - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      - name: Build native SickoMenu.dll
-        shell: cmd
-        run: MSBuild.exe SickoMenu.sln /m /p:Configuration=Debug /p:Platform=x64 /p:PlatformToolset=v143
+      - name: Build SickoMenu.dll (Steam x64)
+        shell: bash
+        run: MSBuild.exe -property:Configuration=${{ matrix.configuration }} -property:PlatformToolset=v143 -property:Platform=x64
 
-      - name: Verify output
+      - name: Verify x64 output
         shell: pwsh
         run: |
-          $dll = "x64/Debug/SickoMenu.dll"
+          $dll = "${{ matrix.path }}/SickoMenu.dll"
           if (!(Test-Path $dll)) {
             Write-Error "Build output not found: $dll"
             exit 1
           }
 
-          # Read the PE machine field directly; dumpbin is not guaranteed to be on PATH.
           $bytes = [System.IO.File]::ReadAllBytes($dll)
           if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
             Write-Error "SickoMenu.dll is not a valid Windows PE file."
@@ -51,13 +62,18 @@ jobs:
             exit 1
           }
 
-      - name: Upload SickoMenu.dll
+      - name: Package SickoMenu.dll
+        shell: cmd
+        run: |
+          mkdir package
+          copy /y "${{ matrix.path }}\\SickoMenu.dll" package\\SickoMenu.dll
+          tar -caf "${{ matrix.configuration }}.zip" -C package SickoMenu.dll
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: SickoMenu-BepInEx-DLLInjector-Debug-Steam-x64
-          path: |
-            x64/Debug/SickoMenu.dll
-            LICENSE
+          name: ${{ matrix.configuration }}
+          path: ${{ matrix.configuration }}.zip
           if-no-files-found: error
 
   AutoRelease:
@@ -66,18 +82,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download build artifact
+      - name: Download build artifacts
         uses: actions/download-artifact@v8
-        with:
-          name: SickoMenu-BepInEx-DLLInjector-Debug-Steam-x64
-          path: release-files
 
-      - name: Publish DLL release asset
+      - name: Automatic Releases
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
           prerelease: false
           generate_release_notes: true
           files: |
-            release-files/SickoMenu.dll
-            release-files/LICENSE
+            Release/Release.zip
+            Debug/Debug.zip
