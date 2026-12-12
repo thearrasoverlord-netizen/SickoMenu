@@ -783,7 +783,7 @@ namespace {
                 const auto& p = g_chatPolls.at(g_activePollId);
                 auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::steady_clock::now() - p.startedAt).count();
-                int remaining = std::max(0, p.durationSeconds - (int)elapsed);
+                int remaining = (std::max)(0, p.durationSeconds - (int)elapsed);
                 PollPrivate("#" + std::to_string(p.id) + " ACTIVA (" + std::to_string(remaining) +
                     "s restantes): " + p.question);
             } else PollPrivate("No hay encuesta activa.");
