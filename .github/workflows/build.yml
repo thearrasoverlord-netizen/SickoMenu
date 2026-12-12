@@ -9,15 +9,15 @@ on:
 
 jobs:
   build:
-    name: Build version.dll (x64, no BepInEx)
+    name: Build version.dll Debug (x64, no BepInEx)
     runs-on: windows-2025
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - configuration: Release_Version
-            path: x64/Release_Version
+          - configuration: Debug_Version
+            path: x64/Debug_Version
 
     steps:
       - name: Checkout
@@ -26,7 +26,7 @@ jobs:
       - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      - name: Build version.dll (x64, no BepInEx)
+      - name: Build version.dll Debug (x64, no BepInEx)
         shell: bash
         run: MSBuild.exe -property:Configuration=${{ matrix.configuration }} -property:PlatformToolset=v143 -property:Platform=x64
 
