@@ -325,7 +325,7 @@ void Settings::Load() {
         JSON_TRYGET("ScrollLobbyList", this->ScrollLobbyList);
         JSON_TRYGET("ChatAlwaysActive", this->ChatAlwaysActive);
         JSON_TRYGET("ReadGhostMessages", this->ReadGhostMessages);
-        JSON_TRYGET("PollOwnerFriendCode", this->PollOwnerFriendCode);
+
         JSON_TRYGET("ReadAndSendSickoChat", this->ReadAndSendSickoChat);
         JSON_TRYGET("MoveMatchInfoGuide", this->MoveMatchInfoGuide);
         JSON_TRYGET("CustomName", this->CustomName);
@@ -1055,7 +1055,7 @@ void Settings::Save() {
                 { "ScrollLobbyList", this->ScrollLobbyList },
                 { "ChatAlwaysActive", this->ChatAlwaysActive },
                 { "ReadGhostMessages", this->ReadGhostMessages },
-                { "PollOwnerFriendCode", this->PollOwnerFriendCode },
+
                 { "ReadAndSendSickoChat", this->ReadAndSendSickoChat },
                 { "MoveMatchInfoGuide", this->MoveMatchInfoGuide },
                 { "CustomName", this->CustomName },
