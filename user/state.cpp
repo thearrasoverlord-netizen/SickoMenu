@@ -90,6 +90,7 @@ void Settings::Load() {
         JSON_TRYGET("SpoofLevel", this->SpoofLevel);
         JSON_TRYGET("FakeLevel", this->FakeLevel);
         JSON_TRYGET("SpoofFriendCode", this->SpoofFriendCode);
+        JSON_TRYGET("PollOwnerFriendCode", this->PollOwnerFriendCode);
         JSON_TRYGET("UseNewFriendCode", this->UseNewFriendCode);
         //JSON_TRYGET("GuestPuid", this->GuestPuid);
         //JSON_TRYGET("UseGuestPuid", this->UseGuestPuid);
@@ -821,6 +822,7 @@ void Settings::Save() {
                 { "SpoofLevel", this->SpoofLevel },
                 { "FakeLevel", this->FakeLevel },
                 { "SpoofFriendCode", this->SpoofFriendCode },
+                { "PollOwnerFriendCode", this->PollOwnerFriendCode },
                 { "UseNewFriendCode", this->UseNewFriendCode },
                 { "NewFriendCode", this->NewFriendCode },
                 //{ "UseGuestPuid", this->UseGuestPuid },
