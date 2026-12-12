@@ -17,6 +17,7 @@
 #include <deque>
 #include <chrono>
 #include <cstdint>
+#include <cctype>
 
 #include <winhttp.h>
 #include "json.hpp"
