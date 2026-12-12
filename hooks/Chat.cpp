@@ -615,15 +615,20 @@ namespace {
             g_activePollId = id;
             std::ostringstream announcement;
             announcement << "Encuesta: \"" << poll.question << "\" (#" << id << ")";
-            for (size_t row = 0; row < 2; ++row) {
-                std::string line;
-                for (size_t column = 0; column < 2; ++column) {
-                    size_t option = row + column * 2;
-                    if (option >= poll.options.size()) continue;
-                    if (!line.empty()) line += " // ";
-                    line += PollOptionLabel(option) + ": " + poll.options[option];
+            if (poll.options.size() == 2) {
+                announcement << "\n" << PollOptionLabel(0) << ") " << poll.options[0]
+                    << " // " << PollOptionLabel(1) << ") " << poll.options[1];
+            } else {
+                for (size_t row = 0; row < 2; ++row) {
+                    std::string line;
+                    for (size_t column = 0; column < 2; ++column) {
+                        size_t option = row + column * 2;
+                        if (option >= poll.options.size()) continue;
+                        if (!line.empty()) line += " // ";
+                        line += PollOptionLabel(option) + ") " + poll.options[option];
+                    }
+                    if (!line.empty()) announcement << "\n" << line;
                 }
-                if (!line.empty()) announcement << "\n" << line;
             }
             announcement << "\nVota: /vote <opción> o escribe A, B, C o D\nDuración: " << poll.durationSeconds << "s";
             PollPublic(announcement.str());
