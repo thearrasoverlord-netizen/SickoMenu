@@ -752,7 +752,9 @@ namespace {
             if (activeIt == g_chatPolls.end() || !activeIt->second.active) return false;
 
             ChatPoll& poll = activeIt->second;
-            std::string label = trim(message);
+            // Accept only the exact message A-D or the exact quoted form "A"-"D".
+            // Do not trim: surrounding spaces or extra words must not count as votes.
+            std::string label = message;
             if (label.size() == 3 && label.front() == '"' && label.back() == '"')
                 label = label.substr(1, 1);
             label = strToLower(label);
