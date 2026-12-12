@@ -490,12 +490,9 @@ namespace {
     }
 
     static std::string GetConfiguredPollOwnerCode() {
-        if (!State.PollOwnerFriendCode.empty())
-            return NormalizeFriendCode(State.PollOwnerFriendCode);
-        if (Game::pLocalPlayer == nullptr || *Game::pLocalPlayer == nullptr) return "";
-        auto localData = GetPlayerData(*Game::pLocalPlayer);
-        if (localData == nullptr || localData->fields.FriendCode == nullptr) return "";
-        return NormalizeFriendCode(convert_from_string(localData->fields.FriendCode));
+        // Deliberately require a local config value: other players' clients must not
+        // silently become poll owners just because their own Friend Code is available.
+        return NormalizeFriendCode(State.PollOwnerFriendCode);
     }
 
     static bool IsPollOwnerLocal() {
