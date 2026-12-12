@@ -9,15 +9,15 @@ on:
 
 jobs:
   build:
-    name: Build Debug (Steam x64)
+    name: Build version.dll (x64, no BepInEx)
     runs-on: windows-2025
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - configuration: Debug
-            path: x64\\Debug
+          - configuration: Release_Version
+            path: x64\\Release_Version
 
     steps:
       - name: Checkout
@@ -26,14 +26,14 @@ jobs:
       - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      - name: Build SickoMenu.dll (Steam x64 Debug)
+      - name: Build version.dll (x64, no BepInEx)
         shell: bash
-        run: MSBuild.exe -property:Configuration=Debug -property:PlatformToolset=v143 -property:Platform=x64
+        run: MSBuild.exe -property:Configuration=${{ matrix.configuration }} -property:PlatformToolset=v143 -property:Platform=x64
 
       - name: Verify x64 output
         shell: pwsh
         run: |
-          $dll = "${{ matrix.path }}/SickoMenu.dll"
+          $dll = "${{ matrix.path }}/version.dll"
           if (!(Test-Path $dll)) {
             Write-Error "Build output not found: $dll"
             exit 1
@@ -41,7 +41,7 @@ jobs:
 
           $bytes = [System.IO.File]::ReadAllBytes($dll)
           if ($bytes.Length -lt 64 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
-            Write-Error "SickoMenu.dll is not a valid Windows PE file."
+            Write-Error "version.dll is not a valid Windows PE file."
             exit 1
           }
 
@@ -49,28 +49,28 @@ jobs:
           if ($peOffset -lt 0 -or ($peOffset + 6) -gt $bytes.Length -or
               $bytes[$peOffset] -ne 0x50 -or $bytes[$peOffset + 1] -ne 0x45 -or
               $bytes[$peOffset + 2] -ne 0x00 -or $bytes[$peOffset + 3] -ne 0x00) {
-            Write-Error "SickoMenu.dll has an invalid PE header."
+            Write-Error "version.dll has an invalid PE header."
             exit 1
           }
 
           $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
           if ($machine -ne 0x8664) {
-            Write-Error ("SickoMenu.dll is not x64. PE machine: 0x{0:X4}" -f $machine)
+            Write-Error ("version.dll is not x64. PE machine: 0x{0:X4}" -f $machine)
             exit 1
           }
 
-      - name: Package SickoMenu.dll
+      - name: Package version.dll
         shell: cmd
         run: |
           mkdir package
-          copy /y "${{ matrix.path }}\\SickoMenu.dll" package\\SickoMenu.dll
-          tar -caf "Debug.zip" -C package SickoMenu.dll
+          copy /y "${{ matrix.path }}\\version.dll" package\\version.dll
+          tar -caf "Version.zip" -C package version.dll
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
-          name: Debug
-          path: Debug.zip
+          name: Version
+          path: Version.zip
           if-no-files-found: error
 
   AutoRelease:
@@ -89,4 +89,4 @@ jobs:
           prerelease: false
           generate_release_notes: true
           files: |
-            Debug/Debug.zip
+            Version/Version.zip
