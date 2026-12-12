@@ -591,6 +591,8 @@ namespace {
             if (it == g_chatPolls.end() || it->second.cancelled || it->second.ended) continue;
             ChatPoll& poll = it->second;
             poll.active = true;
+            poll.eligible.clear();
+            for (auto pc : GetAllPlayerControl()) if (pc != nullptr) poll.eligible.insert(pc->fields.PlayerId);
             poll.startedAt = std::chrono::steady_clock::now();
             g_activePollId = id;
             PollPublic("Encuesta #" + std::to_string(id) + ": \"" + poll.question + "\"");
@@ -758,11 +760,6 @@ namespace {
             } else if (id >= g_nextPollId) g_nextPollId = id + 1;
             ChatPoll poll;
             poll.id = id; poll.question = question; poll.durationSeconds = duration; poll.options = options;
-            for (auto pc : GetAllPlayerControl()) if (pc != nullptr) poll.eligible.insert(pc->fields.PlayerId);
-            if (poll.eligible.empty()) {
-                PollPrivate("No hay jugadores disponibles para esta encuesta.");
-                return true;
-            }
             g_chatPolls[id] = poll;
             if (g_activePollId < 0) {
                 g_pendingPolls.push_back(id);
@@ -777,7 +774,11 @@ namespace {
         if (cmd == "/polls") {
             if (g_activePollId >= 0) {
                 const auto& p = g_chatPolls.at(g_activePollId);
-                PollPrivate("#" + std::to_string(p.id) + " ACTIVA: " + p.question);
+                auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::steady_clock::now() - p.startedAt).count();
+                int remaining = std::max(0, p.durationSeconds - (int)elapsed);
+                PollPrivate("#" + std::to_string(p.id) + " ACTIVA (" + std::to_string(remaining) +
+                    "s restantes): " + p.question);
             } else PollPrivate("No hay encuesta activa.");
             int pos = 1;
             for (int id : g_pendingPolls) {
@@ -1008,12 +1009,16 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 			if (rawArgs.empty()) {
 				localWarn("Usage: /ai <prompt>");
 			}
+			else if (g_lastSmaiUse.time_since_epoch().count() != 0 &&
+				std::chrono::steady_clock::now() - g_lastSmaiUse < std::chrono::seconds(5)) {
+				localWarn("SMAI cooldown: wait 5 seconds.");
+			}
 			else {
+				g_lastSmaiUse = std::chrono::steady_clock::now();
 				auto pd = GetPlayerData(actor);
 				std::string playerId = pd != NULL ? std::to_string(actor->fields.PlayerId) : "unknown";
 				std::string answer;
 				if (AskSMAI(rawArgs, playerId, answer)) {
-					g_lastSmaiUse = std::chrono::steady_clock::now();
 					if (answer.size() > 80) answer.resize(80);
 					PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(answer), NULL);
 				}
