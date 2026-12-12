@@ -962,7 +962,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 			size_t pos = 0;
 			std::string obj1, obj2;
 			if (!readQuotedName(pos, obj1) || !readQuotedName(pos, obj2)) {
-				localWarn("Uso: /ship \"obj1\" \"obj2\" [rnd|porcentaje 0-100]");
+				localWarn("Uso: /ship \"obj1\" \"obj2\" rnd o porcentaje 0-100");
 				return true;
 			}
 			skipSpaces(pos);
