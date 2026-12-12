@@ -11,6 +11,11 @@
 #include <cstdlib>
 #include <iomanip>
 #include <cmath>
+#include <vector>
+#include <set>
+#include <map>
+#include <deque>
+#include <chrono>
 
 #include <winhttp.h>
 #include "json.hpp"
