@@ -62,6 +62,7 @@ public:
     int FakeLevel = 1;
     bool KeybindsWhileChatting = true;
     bool SpoofFriendCode = false;
+    std::string PollOwnerFriendCode = ""; // Local-only identity for chat polls
     bool UseNewFriendCode = false;
     bool UseGuestPuid = false;
     std::string NewFriendCode = "";
