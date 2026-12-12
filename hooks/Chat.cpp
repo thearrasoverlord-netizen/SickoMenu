@@ -489,21 +489,31 @@ namespace {
         return value;
     }
 
+    static std::string GetConfiguredPollOwnerCode() {
+        if (!State.PollOwnerFriendCode.empty())
+            return NormalizeFriendCode(State.PollOwnerFriendCode);
+        if (Game::pLocalPlayer == nullptr || *Game::pLocalPlayer == nullptr) return "";
+        auto localData = GetPlayerData(*Game::pLocalPlayer);
+        if (localData == nullptr || localData->fields.FriendCode == nullptr) return "";
+        return NormalizeFriendCode(convert_from_string(localData->fields.FriendCode));
+    }
+
     static bool IsPollOwnerLocal() {
-        if (State.PollOwnerFriendCode.empty() || Game::pLocalPlayer == nullptr || *Game::pLocalPlayer == nullptr)
+        std::string ownerCode = GetConfiguredPollOwnerCode();
+        if (ownerCode.empty() || Game::pLocalPlayer == nullptr || *Game::pLocalPlayer == nullptr)
             return false;
         auto pd = GetPlayerData(*Game::pLocalPlayer);
-        if (pd == nullptr || pd->fields.FriendCode == nullptr) return false;
-        return NormalizeFriendCode(convert_from_string(pd->fields.FriendCode)) ==
-            NormalizeFriendCode(State.PollOwnerFriendCode);
+        return pd != nullptr && pd->fields.FriendCode != nullptr &&
+            NormalizeFriendCode(convert_from_string(pd->fields.FriendCode)) == ownerCode;
     }
 
     static bool IsPollOwnerActor(PlayerControl* actor) {
         if (actor == nullptr) return false;
         auto pd = GetPlayerData(actor);
         if (pd == nullptr || pd->fields.FriendCode == nullptr) return false;
-        return NormalizeFriendCode(convert_from_string(pd->fields.FriendCode)) ==
-            NormalizeFriendCode(State.PollOwnerFriendCode);
+        std::string ownerCode = GetConfiguredPollOwnerCode();
+        return !ownerCode.empty() &&
+            NormalizeFriendCode(convert_from_string(pd->fields.FriendCode)) == ownerCode;
     }
 
     static void PollPublic(const std::string& message) {
