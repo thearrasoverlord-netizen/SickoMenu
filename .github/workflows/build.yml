@@ -15,12 +15,17 @@ jobs:
       - name: Add msbuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      - name: Build version.dll
-        shell: bash
-        run: MSBuild.exe -property:Configuration=Debug_Version -property:PlatformToolset=v143 -property:Platform=x64
+      - name: Build standalone version.dll (Debug x64)
+        shell: pwsh
+        run: |
+          msbuild .\SickoMenu.vcxproj /m /t:Rebuild /p:Configuration=Debug_Version /p:Platform=x64 /p:PlatformToolset=v143
+          if (-not (Test-Path ".\x64\Debug_Version\version.dll")) {
+            throw "Debug_Version build did not produce x64\Debug_Version\version.dll"
+          }
 
-      - name: Upload version.dll
+      - name: Upload standalone version.dll
         uses: actions/upload-artifact@v7
         with:
-          name: version.dll
+          name: version-dll-debug-x64
           path: x64\Debug_Version\version.dll
+          if-no-files-found: error
