@@ -929,7 +929,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 			size_t pos = 0;
 			std::string obj1, obj2;
 			if (!readQuotedName(pos, obj1) || !readQuotedName(pos, obj2)) {
-				localWarn("Uso: /ship \"obj1\" \"obj2\" [<rnd>|porcentaje 0-100]");
+				localWarn("Uso: /ship \"obj1\" \"obj2\" [rnd|porcentaje 0-100]");
 				return true;
 			}
 			skipSpaces(pos);
@@ -949,10 +949,10 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 			else {
 				std::string valueFix = trim(rawArgs.substr(pos));
 				if (valueFix.find_first_of(" \t\r\n") != std::string::npos) {
-					localWarn("ValueFix invalido. Usa <rnd> o un numero entre 0 y 100.");
+					localWarn("ValueFix invalido. Usa rnd o un numero entre 0 y 100.");
 					return true;
 				}
-				if (strToLower(valueFix) == "<rnd>") {
+				if ((strToLower(valueFix) == "rnd" || strToLower(valueFix) == "<rnd>")) {
 					percentage = randi(0, 100);
 					displayedPercentage = std::to_string(percentage);
 				}
@@ -969,7 +969,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 						displayedPercentage = valueFix;
 					}
 					catch (...) {
-						localWarn("ValueFix invalido. Usa <rnd> o un numero entre 0 y 100.");
+						localWarn("ValueFix invalido. Usa rnd o un numero entre 0 y 100.");
 						return true;
 					}
 				}
