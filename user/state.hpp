@@ -441,7 +441,6 @@ public:
     bool ChatAlwaysActive = false;
     bool ChatActiveOriginalState = false;
     bool ReadGhostMessages = false;
-    std::string PollOwnerFriendCode = ""; // Local-only identity for CPOLL management
     bool ReadAndSendSickoChat = false;
     bool MoveMatchInfoGuide = false;
     bool ShiftRightClickTP = false;
