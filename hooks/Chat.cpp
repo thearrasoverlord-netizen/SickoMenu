@@ -569,25 +569,28 @@ namespace {
     }
 
     static void PollSendResult(const ChatPoll& poll) {
-        PollPublic("Resultados encuesta #" + std::to_string(poll.id) + ": \"" + poll.question + "\"");
+        PollPublic("Encuesta: \"" + poll.question + "\" (#" + std::to_string(poll.id) + ")");
         const int total = PollVoteCount(poll);
-        if (total == 0) {
-            PollPublic("Sin votos. Participantes: 0");
-            return;
-        }
+        if (total == 0) { PollPublic("Sin votos. Participantes: 0"); return; }
         std::vector<int> counts(poll.options.size(), 0);
         for (const auto& vote : poll.votes)
             if (vote.second >= 0 && vote.second < (int)counts.size()) counts[vote.second]++;
-        for (size_t n = 0; n < poll.options.size(); ++n) {
+        std::vector<size_t> ranking;
+        for (size_t n = 0; n < counts.size(); ++n) if (counts[n] > 0) ranking.push_back(n);
+        std::stable_sort(ranking.begin(), ranking.end(), [&](size_t x, size_t y) { return counts[x] > counts[y]; });
+        int previousCount = -1, rank = 0;
+        for (size_t i = 0; i < ranking.size(); ++i) {
+            size_t option = ranking[i];
+            if (counts[option] != previousCount) rank = (int)i + 1;
+            previousCount = counts[option];
             std::ostringstream line;
-            line << "(" << PollOptionLabel(n) << ") " << std::fixed << std::setprecision(1)
-                << (100.0 * counts[n] / total) << "% (" << counts[n] << "): " << poll.options[n];
+            line << "(#" << rank << ") " << std::fixed << std::setprecision(1)
+                << (100.0 * counts[option] / total) << "% (" << counts[option] << "): "
+                << PollOptionLabel(option) << ": " << poll.options[option];
             PollPublic(line.str());
         }
         PollPublic("Participantes: " + std::to_string(total));
-        int maxVotes = *std::max_element(counts.begin(), counts.end());
-        if (maxVotes > 0 && std::count(counts.begin(), counts.end(), maxVotes) > 1)
-            PollPublic("Resultado: empate.");
+        if (ranking.size() > 1 && counts[ranking[0]] == counts[ranking[1]]) PollPublic("Resultado: empate.");
     }
 
     static void PollStartNext() {
@@ -602,15 +605,19 @@ namespace {
             for (auto pc : GetAllPlayerControl()) if (pc != nullptr) poll.eligible.insert(pc->fields.PlayerId);
             poll.startedAt = std::chrono::steady_clock::now();
             g_activePollId = id;
-            PollPublic("Encuesta #" + std::to_string(id) + ": \"" + poll.question + "\"");
-            std::string first = "Vota: ";
-            for (size_t n = 0; n < poll.options.size(); ++n) {
-                if (n) first += " // ";
-                first += PollOptionLabel(n) + ": " + poll.options[n];
+            PollPublic("Encuesta: \"" + poll.question + "\" (#" + std::to_string(id) + ")");
+            // Pair A/C and B/D to match the requested global chat layout.
+            for (size_t row = 0; row < 2; ++row) {
+                std::string line;
+                for (size_t column = 0; column < 2; ++column) {
+                    size_t option = row + column * 2;
+                    if (option >= poll.options.size()) continue;
+                    if (!line.empty()) line += " // ";
+                    line += PollOptionLabel(option) + ": " + poll.options[option];
+                }
+                if (!line.empty()) PollPublic(line);
             }
-            PollPublic(first);
-            PollPublic("Usa /vote <A-" + PollOptionLabel(poll.options.size()-1) + "> | " +
-                std::to_string(poll.durationSeconds) + " segundos.");
+            PollPublic("Vota comando: \"/vote <opción>\" // " + std::to_string(poll.durationSeconds));
         }
     }
 
@@ -622,8 +629,8 @@ namespace {
         poll.ended = !cancelled;
         poll.cancelled = cancelled;
         if (g_activePollId == id) g_activePollId = -1;
+        PollSendResult(poll);
         if (cancelled) PollPublic("Encuesta #" + std::to_string(id) + " cancelada.");
-        else PollSendResult(poll);
         PollStartNext();
     }
 
@@ -764,7 +771,7 @@ namespace {
             if (id < 0 || g_chatPolls.count(id)) {
                 while (g_chatPolls.count(g_nextPollId)) ++g_nextPollId;
                 id = g_nextPollId++;
-            } else if (id >= g_nextPollId) g_nextPollId = id + 1;
+            }
             ChatPoll poll;
             poll.id = id; poll.question = question; poll.durationSeconds = duration; poll.options = options;
             g_chatPolls[id] = poll;
@@ -812,24 +819,8 @@ namespace {
                 PollPrivate("No existe una encuesta activa o pendiente con ese ID.");
                 return true;
             }
-            if (cmd == "/cancelpoll") {
-                PollShowInfo(it->second);
-                if (g_activePollId == id) PollFinish(id, true);
-                else {
-                    it->second.cancelled = true;
-                    auto q = std::find(g_pendingPolls.begin(), g_pendingPolls.end(), id);
-                    if (q != g_pendingPolls.end()) g_pendingPolls.erase(q);
-                    PollPublic("Encuesta #" + std::to_string(id) + " cancelada.");
-                }
-            } else {
-                if (g_activePollId == id) PollFinish(id, false);
-                else {
-                    it->second.cancelled = true;
-                    auto q = std::find(g_pendingPolls.begin(), g_pendingPolls.end(), id);
-                    if (q != g_pendingPolls.end()) g_pendingPolls.erase(q);
-                    PollPublic("Encuesta pendiente #" + std::to_string(id) + " cancelada.");
-                }
-            }
+            if (cmd == "/cancelpoll") PollFinish(id, true);
+            else PollFinish(id, false);
             return true;
         }
         return true;
@@ -1284,7 +1275,7 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 		auto local = GetPlayerData(*Game::pLocalPlayer);
 		std::string message = convert_from_string(chatText);
 		std::string newChatText = message;
-		HandlePollCommand(sourcePlayer, message);
+		if (HandlePollCommand(sourcePlayer, message)) return;
 		if (IsHost() && sourcePlayer != *Game::pLocalPlayer) {
 			HandleChatCommand(sourcePlayer, message);
 		}
@@ -1881,6 +1872,11 @@ void dChatController_SendFreeChat(ChatController* __this, MethodInfo* method) {
 		}
 
 		if (chatText[0] == '/') {
+			// The configured poll owner handles poll commands locally, even when not host.
+			if (IsPollOwnerLocal() && HandlePollCommand(*Game::pLocalPlayer, chatText)) {
+				State.WasPreviousMessageCommand = false;
+				return;
+			}
 			std::string localCommand = strToLower(chatText.substr(0, chatText.find(' ')));
 			static const std::set<std::string> LOCAL_UTILITY_COMMANDS = {
 				"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai"

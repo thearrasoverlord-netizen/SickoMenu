@@ -1,4 +1,4 @@
-name: Build SickoMenu (Debug Version Proxy x64)
+name: Build SickoMenu (Final Version Proxy x64)
 
 on:
   workflow_dispatch:
@@ -18,22 +18,22 @@ jobs:
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v3
 
-      - name: Build Debug Version Proxy x64
+      - name: Build Version Proxy x64
         shell: bash
         run: MSBuild.exe SickoMenu.sln -property:Configuration=Debug_Version -property:Platform=x64 -property:PlatformToolset=v143
 
-      - name: Verify output
+      - name: Verify version.dll
         shell: pwsh
         run: |
           $dll = "x64\Debug_Version\version.dll"
           if (!(Test-Path $dll)) {
-            Write-Error "Expected Version Proxy DLL was not produced: $dll"
+            Write-Error "Expected version.dll was not produced: $dll"
             exit 1
           }
 
       - name: Upload version.dll
         uses: actions/upload-artifact@v7
         with:
-          name: SickoMenu-Version-Proxy-Debug-x64
+          name: SickoMenu-Version-Proxy-x64
           path: x64\Debug_Version\version.dll
           if-no-files-found: error
