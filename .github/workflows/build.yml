@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
   release:
     types: [published]
-  #push:
-    #branches: [ "main" ]
+  push:
+    branches: [ "feature/exfestation-hide-and-seek" ]
 
 jobs:
   build:
