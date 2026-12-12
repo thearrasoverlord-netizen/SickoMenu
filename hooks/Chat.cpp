@@ -568,12 +568,13 @@ namespace {
         return out.str();
     }
 
-    static void PollSendResult(const ChatPoll& poll) {
+    static void PollSendResult(const ChatPoll& poll, bool cancelled = false) {
         std::ostringstream out;
         out << "Encuesta: \"" << poll.question << "\" (#" << poll.id << ")";
         const int total = PollVoteCount(poll);
         if (total == 0) {
             out << "\nSin votos.\nParticipantes: 0";
+            if (cancelled) out << "\nEncuesta cancelada.";
             PollPublic(out.str());
             return;
         }
@@ -594,6 +595,7 @@ namespace {
         }
         out << "\nParticipantes: " << total;
         if (ranking.size() > 1 && counts[ranking[0]] == counts[ranking[1]]) out << "\nResultado: empate.";
+        if (cancelled) out << "\nEncuesta cancelada.";
         PollPublic(out.str());
     }
 
@@ -634,8 +636,7 @@ namespace {
         poll.ended = !cancelled;
         poll.cancelled = cancelled;
         if (g_activePollId == id) g_activePollId = -1;
-        PollSendResult(poll);
-        if (cancelled) PollPublic("Encuesta #" + std::to_string(id) + " cancelada.");
+        PollSendResult(poll, cancelled);
         PollStartNext();
     }
 
