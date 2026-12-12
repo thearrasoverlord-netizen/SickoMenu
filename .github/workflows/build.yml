@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - configuration: Release_Version
-            path: x64\\Release_Version
+            path: x64/Release_Version
 
     steps:
       - name: Checkout
@@ -60,11 +60,11 @@ jobs:
           }
 
       - name: Package version.dll
-        shell: cmd
+        shell: pwsh
         run: |
-          mkdir package
-          copy /y "${{ matrix.path }}\\version.dll" package\\version.dll
-          tar -caf "Version.zip" -C package version.dll
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item "${{ matrix.path }}/version.dll" "package/version.dll"
+          Compress-Archive -Path "package/version.dll" -DestinationPath "Version.zip" -Force
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
