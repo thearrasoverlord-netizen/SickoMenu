@@ -13,6 +13,8 @@
 #include <cmath>
 #include <chrono>
 #include <deque>
+#include <chrono>
+#include <deque>
 #include <map>
 #include <set>
 #include <algorithm>
@@ -835,6 +837,365 @@ namespace {
 }
 
 
+namespace {
+    struct ChatPoll {
+        int id = 0;
+        std::string question;
+        std::vector<std::string> options;
+        int durationSeconds = 0;
+        std::chrono::steady_clock::time_point startedAt{};
+        bool active = false;
+        bool ended = false;
+        bool cancelled = false;
+        std::set<uint8_t> eligible;
+        std::map<uint8_t, int> votes;
+        std::map<uint8_t, std::string> voterNames;
+    };
+
+    static std::map<int, ChatPoll> g_chatPolls;
+    static std::deque<int> g_pendingPolls;
+    static int g_activePollId = -1;
+    static int g_nextPollId = 1;
+    static bool g_pollSessionActive = false;
+    static std::chrono::steady_clock::time_point g_lastSmaiUse{};
+
+    static std::string NormalizeFriendCode(std::string value) {
+        value.erase(std::remove_if(value.begin(), value.end(), [](unsigned char c) {
+            return std::isspace(c) != 0;
+        }), value.end());
+        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+            return (char)std::toupper(c);
+        });
+        return value;
+    }
+
+    static std::string GetConfiguredPollOwnerCode() {
+        // Deliberately require a local config value: other players' clients must not
+        // silently become poll owners just because their own Friend Code is available.
+        return NormalizeFriendCode(State.PollOwnerFriendCode);
+    }
+
+    static bool IsPollOwnerLocal() {
+        std::string ownerCode = GetConfiguredPollOwnerCode();
+        if (ownerCode.empty() || Game::pLocalPlayer == nullptr || *Game::pLocalPlayer == nullptr)
+            return false;
+        auto pd = GetPlayerData(*Game::pLocalPlayer);
+        return pd != nullptr && pd->fields.FriendCode != nullptr &&
+            NormalizeFriendCode(convert_from_string(pd->fields.FriendCode)) == ownerCode;
+    }
+
+    static bool IsPollOwnerActor(PlayerControl* actor) {
+        if (actor == nullptr) return false;
+        auto pd = GetPlayerData(actor);
+        if (pd == nullptr || pd->fields.FriendCode == nullptr) return false;
+        std::string ownerCode = GetConfiguredPollOwnerCode();
+        return !ownerCode.empty() &&
+            NormalizeFriendCode(convert_from_string(pd->fields.FriendCode)) == ownerCode;
+    }
+
+    static std::string PollFitMessage(const std::string& message) {
+        return message.size() <= 120 ? message : message.substr(0, 117) + "...";
+    }
+    static void PollPublic(const std::string& message) {
+        if (Game::pLocalPlayer != nullptr && *Game::pLocalPlayer != nullptr)
+            PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(PollFitMessage(message)), NULL);
+    }
+
+    static void PollPrivate(const std::string& message) {
+        if (Game::HudManager.GetInstance() == nullptr || Game::HudManager.GetInstance()->fields.Chat == nullptr ||
+            Game::pLocalPlayer == nullptr || *Game::pLocalPlayer == nullptr) return;
+        ChatController_AddChat(Game::HudManager.GetInstance()->fields.Chat, *Game::pLocalPlayer,
+            convert_to_string(PollFitMessage(message)), false, NULL);
+    }
+
+    static std::string PollOptionLabel(size_t index) {
+        return std::string(1, (char)('A' + index));
+    }
+
+    static int PollVoteCount(const ChatPoll& poll) {
+        return (int)poll.votes.size();
+    }
+
+    static std::string PollStatus(const ChatPoll& poll) {
+        if (poll.cancelled) return "cancelada";
+        if (poll.ended) return "finalizada";
+        if (poll.active) return "activa";
+        return "pendiente";
+    }
+
+    static std::string PollResultText(const ChatPoll& poll) {
+        std::ostringstream out;
+        const int total = PollVoteCount(poll);
+        out << "Encuesta #" << poll.id << ": \"" << poll.question << "\"";
+        if (total == 0) return out.str() + "\nSin votos.";
+        std::vector<int> counts(poll.options.size(), 0);
+        for (const auto& vote : poll.votes)
+            if (vote.second >= 0 && vote.second < (int)counts.size()) counts[vote.second]++;
+        for (size_t n = 0; n < poll.options.size(); ++n) {
+            double pct = 100.0 * (double)counts[n] / (double)total;
+            out << "\n(" << PollOptionLabel(n) << ") " << std::fixed << std::setprecision(1)
+                << pct << "% (" << counts[n] << "): " << poll.options[n];
+        }
+        out << "\nParticipantes: " << total;
+        int maxVotes = *std::max_element(counts.begin(), counts.end());
+        int tied = (int)std::count(counts.begin(), counts.end(), maxVotes);
+        if (maxVotes > 0 && tied > 1) {
+            out << "\nEmpate: ";
+            bool first = true;
+            for (size_t n = 0; n < counts.size(); ++n) if (counts[n] == maxVotes) {
+                if (!first) out << " / ";
+                out << PollOptionLabel(n) << ": " << poll.options[n];
+                first = false;
+            }
+        }
+        return out.str();
+    }
+
+    static void PollSendResult(const ChatPoll& poll, bool cancelled = false) {
+        std::ostringstream out;
+        int total = PollVoteCount(poll);
+        out << "Encuesta: \"" << poll.question << "\" (#" << poll.id << ")";
+        if (total == 0) out << "\\nSin votos. Participantes: 0";
+        else {
+            std::vector<int> counts(poll.options.size(), 0);
+            for (const auto& vote : poll.votes) if (vote.second >= 0 && vote.second < (int)counts.size()) counts[vote.second]++;
+            std::vector<size_t> ranking;
+            for (size_t n = 0; n < counts.size(); ++n) if (counts[n] > 0) ranking.push_back(n);
+            std::stable_sort(ranking.begin(), ranking.end(), [&](size_t x, size_t y) { return counts[x] > counts[y]; });
+            int previous = -1, rank = 0;
+            for (size_t i = 0; i < ranking.size(); ++i) {
+                size_t n = ranking[i]; if (counts[n] != previous) rank = (int)i + 1; previous = counts[n];
+                out << "\\n(#" << rank << ") " << std::fixed << std::setprecision(1) << (100.0 * counts[n] / total)
+                    << "% (" << counts[n] << "): " << PollOptionLabel(n) << ": " << poll.options[n];
+            }
+            out << "\\nParticipantes: " << total;
+            if (ranking.size() > 1 && counts[ranking[0]] == counts[ranking[1]]) out << "\\nResultado: empate.";
+        }
+        if (cancelled) out << "\\nEncuesta cancelada.";
+        PollPublic(out.str());
+    }
+
+    static void PollStartNext() {
+        while (g_activePollId < 0 && !g_pendingPolls.empty()) {
+            int id = g_pendingPolls.front(); g_pendingPolls.pop_front();
+            auto it = g_chatPolls.find(id);
+            if (it == g_chatPolls.end() || it->second.cancelled || it->second.ended) continue;
+            ChatPoll& poll = it->second; poll.active = true; poll.eligible.clear();
+            for (auto pc : GetAllPlayerControl()) if (pc != nullptr) poll.eligible.insert(pc->fields.PlayerId);
+            poll.startedAt = std::chrono::steady_clock::now(); g_activePollId = id;
+            std::ostringstream out; out << "Encuesta: \"" << poll.question << "\" (#" << id << ")";
+            for (size_t row = 0; row < 2; ++row) {
+                std::string line;
+                for (size_t column = 0; column < 2; ++column) {
+                    size_t n = row + column * 2; if (n >= poll.options.size()) continue;
+                    if (!line.empty()) line += " // "; line += PollOptionLabel(n) + ": " + poll.options[n];
+                }
+                if (!line.empty()) out << "\\n" << line;
+            }
+            out << "\\nVota: /vote <opción> (" << poll.durationSeconds << "s)";
+            PollPublic(out.str());
+        }
+    }
+
+    static void PollFinish(int id, bool cancelled) {
+        auto it = g_chatPolls.find(id);
+        if (it == g_chatPolls.end()) return;
+        ChatPoll& poll = it->second;
+        poll.active = false;
+        poll.ended = !cancelled;
+        poll.cancelled = cancelled;
+        if (g_activePollId == id) g_activePollId = -1;
+        PollSendResult(poll, cancelled);
+        PollStartNext();
+    }
+
+    static void PollRefreshEligibility(ChatPoll& poll) {
+        std::set<uint8_t> connected;
+        for (auto pc : GetAllPlayerControl()) {
+            if (pc != nullptr) connected.insert(pc->fields.PlayerId);
+        }
+        for (auto it = poll.eligible.begin(); it != poll.eligible.end();) {
+            if (!connected.count(*it)) {
+                poll.votes.erase(*it);
+                poll.voterNames.erase(*it);
+                it = poll.eligible.erase(it);
+            } else ++it;
+        }
+    }
+
+    static void PollUpdate() {
+        if (!IsInLobby() && !IsInGame()) {
+            if (g_pollSessionActive || !g_chatPolls.empty()) {
+                g_chatPolls.clear(); g_pendingPolls.clear();
+                g_activePollId = -1; g_nextPollId = 1;
+                g_pollSessionActive = false;
+            }
+            return;
+        }
+        if (!IsPollOwnerLocal()) return;
+        g_pollSessionActive = true;
+        if (g_activePollId < 0) PollStartNext();
+        if (g_activePollId < 0) return;
+        auto it = g_chatPolls.find(g_activePollId);
+        if (it == g_chatPolls.end()) { g_activePollId = -1; PollStartNext(); return; }
+        ChatPoll& poll = it->second;
+        PollRefreshEligibility(poll);
+        if (poll.eligible.empty() || poll.votes.size() >= poll.eligible.size()) {
+            PollFinish(poll.id, false);
+            return;
+        }
+        auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - poll.startedAt).count();
+        if (elapsed >= poll.durationSeconds) PollFinish(poll.id, false);
+    }
+
+    static bool ParsePollDefinition(const std::string& input, int& requestedId, std::string& question,
+        int& duration, std::vector<std::string>& options) {
+        std::istringstream stream(input);
+        std::string idToken;
+        if (!(stream >> idToken)) return false;
+        if (strToLower(idToken) == "new") requestedId = -1;
+        else {
+            try { size_t used = 0; requestedId = std::stoi(idToken, &used); if (used != idToken.size() || requestedId < 1) return false; }
+            catch (...) { return false; }
+        }
+        std::string rest;
+        std::getline(stream, rest);
+        rest = trim(rest);
+        if (rest.size() < 2 || rest.front() != '"') return false;
+        size_t quoteEnd = rest.find('"', 1);
+        if (quoteEnd == std::string::npos) return false;
+        question = rest.substr(1, quoteEnd - 1);
+        if (question.empty()) return false;
+        rest = trim(rest.substr(quoteEnd + 1));
+        std::istringstream tail(rest);
+        if (!(tail >> duration) || duration < 5) return false;
+        size_t pos = rest.find_first_of(" \t");
+        rest = pos == std::string::npos ? "" : trim(rest.substr(pos));
+        while (!rest.empty()) {
+            if (rest.front() != '(') return false;
+            size_t close = rest.find(')', 1);
+            if (close == std::string::npos) return false;
+            std::string option = trim(rest.substr(1, close - 1));
+            if (option.empty()) return false;
+            options.push_back(option);
+            if (options.size() > 4) return false;
+            rest = trim(rest.substr(close + 1));
+        }
+        return options.size() >= 2 && options.size() <= 4;
+    }
+
+    static void PollShowInfo(const ChatPoll& poll) {
+        std::ostringstream out; int total = PollVoteCount(poll);
+        out << "Encuesta #" << poll.id << " (" << PollStatus(poll) << "): \"" << poll.question << "\"";
+        std::vector<int> counts(poll.options.size(), 0);
+        for (const auto& vote : poll.votes) if (vote.second >= 0 && vote.second < (int)counts.size()) counts[vote.second]++;
+        for (size_t n = 0; n < poll.options.size(); ++n)
+            out << "\\n" << PollOptionLabel(n) << ": " << poll.options[n] << " — " << counts[n] << " ("
+                << std::fixed << std::setprecision(1) << (total ? 100.0 * counts[n] / total : 0.0) << "%)";
+        out << "\\nVotos registrados: " << total;
+        for (const auto& vote : poll.votes) {
+            std::string name = poll.voterNames.count(vote.first) ? poll.voterNames.at(vote.first) : "Jugador";
+            out << "\\n" << name << " (ID " << (int)vote.first << "): " << PollOptionLabel(vote.second);
+        }
+        PollPrivate(out.str());
+    }
+
+    static bool HandlePollCommand(PlayerControl* actor, const std::string& message) {
+        if (!IsPollOwnerLocal() || actor == nullptr || message.empty() || message[0] != '/') return false;
+        size_t split = message.find(' ');
+        std::string cmd = strToLower(split == std::string::npos ? message : message.substr(0, split));
+        std::string args = split == std::string::npos ? "" : trim(message.substr(split + 1));
+        bool owner = IsPollOwnerActor(actor);
+
+        if (cmd == "/vote") {
+            if (g_activePollId < 0) return true;
+            auto it = g_chatPolls.find(g_activePollId);
+            if (it == g_chatPolls.end() || !it->second.active) return true;
+            ChatPoll& poll = it->second;
+            std::string label = strToLower(args);
+            if (label.size() != 1 || label[0] < 'a' || label[0] >= 'a' + (int)poll.options.size()) {
+                if (actor == *Game::pLocalPlayer) PollPrivate("Uso: /vote <A-" + PollOptionLabel(poll.options.size()-1) + ">");
+                return true;
+            }
+            uint8_t playerId = actor->fields.PlayerId;
+            if (!poll.eligible.count(playerId)) return true;
+            poll.votes[playerId] = label[0] - 'a';
+            auto pd = GetPlayerData(actor);
+            poll.voterNames[playerId] = pd != nullptr ? convert_from_string(NetworkedPlayerInfo_get_PlayerName(pd, NULL)) : "Jugador";
+            if (actor == *Game::pLocalPlayer) PollPrivate("Voto registrado: " + std::string(1, (char)std::toupper(label[0])));
+            if (poll.votes.size() >= poll.eligible.size()) PollFinish(poll.id, false);
+            return true;
+        }
+
+        if (cmd != "/cpoll" && cmd != "/startpoll" && cmd != "/endpoll" && cmd != "/cancelpoll" &&
+            cmd != "/polls" && cmd != "/pollinfo" && cmd != "/pollresult") return false;
+        if (!owner) return true;
+
+        if (cmd == "/cpoll" || cmd == "/startpoll") {
+            int requestedId = -1, duration = 0;
+            std::string question;
+            std::vector<std::string> options;
+            if (!ParsePollDefinition(args, requestedId, question, duration, options)) {
+                PollPrivate("Uso: /cpoll <new|id> \"pregunta\" <segundos>=5 (opcion A) (opcion B) [opcion C] [opcion D]");
+                return true;
+            }
+            int id = requestedId;
+            if (id < 0 || g_chatPolls.count(id)) {
+                while (g_chatPolls.count(g_nextPollId)) ++g_nextPollId;
+                id = g_nextPollId++;
+            }
+            ChatPoll poll;
+            poll.id = id; poll.question = question; poll.durationSeconds = duration; poll.options = options;
+            g_chatPolls[id] = poll;
+            if (g_activePollId < 0) {
+                g_pendingPolls.push_back(id);
+                PollStartNext();
+            } else {
+                g_pendingPolls.push_back(id);
+                PollPrivate("Encuesta #" + std::to_string(id) + " añadida a la cola (posicion " +
+                    std::to_string(g_pendingPolls.size()) + ").");
+            }
+            return true;
+        }
+        if (cmd == "/polls") {
+            std::ostringstream out;
+            if (g_activePollId >= 0) {
+                const auto& p = g_chatPolls.at(g_activePollId);
+                auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - p.startedAt).count();
+                out << "#" << p.id << " ACTIVA (" << (std::max)(0, p.durationSeconds - (int)elapsed) << "s): " << p.question;
+            } else out << "No hay encuesta activa.";
+            int pos = 1;
+            for (int id : g_pendingPolls) { auto it = g_chatPolls.find(id);
+                if (it != g_chatPolls.end() && !it->second.cancelled && !it->second.ended)
+                    out << "\\n#" << id << " PENDIENTE, cola " << pos++ << ": " << it->second.question;
+            }
+            PollPrivate(out.str()); return true;
+        }
+        if (cmd == "/pollinfo" || cmd == "/pollresult") {
+            int id = -1; try { id = std::stoi(args); } catch (...) {}
+            auto it = g_chatPolls.find(id);
+            if (it == g_chatPolls.end()) PollPrivate("No existe la encuesta #" + std::to_string(id) + ".");
+            else if (cmd == "/pollresult" && !it->second.ended && !it->second.cancelled)
+                PollPrivate("La encuesta aun no ha finalizado.");
+            else PollShowInfo(it->second);
+            return true;
+        }
+        if (cmd == "/endpoll" || cmd == "/cancelpoll") {
+            int id = -1; try { id = std::stoi(args); } catch (...) {}
+            auto it = g_chatPolls.find(id);
+            if (it == g_chatPolls.end() || it->second.ended || it->second.cancelled) {
+                PollPrivate("No existe una encuesta activa o pendiente con ese ID.");
+                return true;
+            }
+            if (cmd == "/cancelpoll") PollFinish(id, true);
+            else PollFinish(id, false);
+            return true;
+        }
+        return true;
+    }
+}
+
 static bool HandleChatCommand(PlayerControl* actor, const std::string& message) {
 	if (message.empty() || message[0] != '/') return false;
 	bool isLocal = (actor == *Game::pLocalPlayer);
@@ -857,6 +1218,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	"/warn", "/warnc", "/unwarn", "/unwarnc", "/checkwarns",
 	"/callmeeting", "/endmeeting", "/start", "/end",
 	"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai",
+	"/cpoll", "/startpoll", "/vote", "/endpoll", "/cancelpoll", "/polls", "/pollinfo", "/pollresult",
 	};
 
 	if (!KNOWN_COMMANDS.count(cmd) && cmd != "/preset") {
@@ -1420,6 +1782,7 @@ void dChatBubble_SetName(ChatBubble* __this, String* playerName, bool isDead, bo
 }
 
 void dChatController_Update(ChatController* __this, MethodInfo* method) {
+	PollUpdate();
 	if (State.ShowHookLogs) Log.HookDebug("Hook dChatController_Update executed", false);
 	auto freeChatField = __this->fields.freeChatField;
 	int length = freeChatField->fields.textArea->fields.text->fields.m_stringLength;
