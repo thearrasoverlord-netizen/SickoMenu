@@ -645,15 +645,15 @@ namespace {
     }
 
     static void PollUpdate() {
-        if (!IsPollOwnerLocal()) return;
         if (!IsInLobby() && !IsInGame()) {
-            if (g_pollSessionActive) {
+            if (g_pollSessionActive || !g_chatPolls.empty()) {
                 g_chatPolls.clear(); g_pendingPolls.clear();
                 g_activePollId = -1; g_nextPollId = 1;
                 g_pollSessionActive = false;
             }
             return;
         }
+        if (!IsPollOwnerLocal()) return;
         g_pollSessionActive = true;
         if (g_activePollId < 0) PollStartNext();
         if (g_activePollId < 0) return;
@@ -690,7 +690,7 @@ namespace {
         if (question.empty()) return false;
         rest = trim(rest.substr(quoteEnd + 1));
         std::istringstream tail(rest);
-        if (!(tail >> duration) || duration < 5 || duration > 86400) return false;
+        if (!(tail >> duration) || duration < 5) return false;
         size_t pos = rest.find_first_of(" \t");
         rest = pos == std::string::npos ? "" : trim(rest.substr(pos));
         while (!rest.empty()) {
