@@ -625,7 +625,7 @@ namespace {
                 }
                 if (!line.empty()) announcement << "\n" << line;
             }
-            announcement << "\nVota: /vote <opción>\nDuración: " << poll.durationSeconds << "s";
+            announcement << "\nVota: /vote <opción> o escribe A, B, C o D\nDuración: " << poll.durationSeconds << "s";
             PollPublic(announcement.str());
         }
     }
@@ -737,7 +737,34 @@ namespace {
     }
 
     static bool HandlePollCommand(PlayerControl* actor, const std::string& message) {
-        if (actor == nullptr || message.empty() || message[0] != '/') return false;
+        if (actor == nullptr || message.empty()) return false;
+
+        // During an active poll, accept bare A-D (or "A"-"D") as shorthand votes.
+        // Only the configured owner's client has the authoritative poll state.
+        if (message[0] != '/') {
+            if (!IsPollOwnerLocal() || g_activePollId < 0) return false;
+            auto activeIt = g_chatPolls.find(g_activePollId);
+            if (activeIt == g_chatPolls.end() || !activeIt->second.active) return false;
+
+            ChatPoll& poll = activeIt->second;
+            std::string label = trim(message);
+            if (label.size() == 3 && label.front() == '"' && label.back() == '"')
+                label = label.substr(1, 1);
+            label = strToLower(label);
+            if (label.size() != 1 || label[0] < 'a' || label[0] >= 'a' + (int)poll.options.size())
+                return false;
+
+            uint8_t playerId = actor->fields.PlayerId;
+            if (!poll.eligible.count(playerId)) return true;
+            poll.votes[playerId] = label[0] - 'a';
+            auto pd = GetPlayerData(actor);
+            poll.voterNames[playerId] = pd != nullptr ? convert_from_string(NetworkedPlayerInfo_get_PlayerName(pd, NULL)) : "Jugador";
+            if (actor == *Game::pLocalPlayer)
+                PollPrivate("Voto registrado: " + std::string(1, (char)std::toupper(label[0])));
+            if (poll.votes.size() >= poll.eligible.size()) PollFinish(poll.id, false);
+            return true;
+        }
+
         size_t split = message.find(' ');
         std::string cmd = strToLower(split == std::string::npos ? message : message.substr(0, split));
         std::string args = split == std::string::npos ? "" : trim(message.substr(split + 1));
