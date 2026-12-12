@@ -744,7 +744,8 @@ namespace {
     static bool HandlePollCommand(PlayerControl* actor, const std::string& message) {
         if (actor == nullptr || message.empty()) return false;
 
-        // During an active poll, accept bare A-D (or "A"-"D") as shorthand votes.
+        // During an active poll, accept a vote when the message starts with A-D.
+        // The option must be followed by whitespace or the end of the message; quoted forms are not accepted.
         // Only the configured owner's client has the authoritative poll state.
         if (message[0] != '/') {
             if (!IsPollOwnerLocal() || g_activePollId < 0) return false;
@@ -752,22 +753,20 @@ namespace {
             if (activeIt == g_chatPolls.end() || !activeIt->second.active) return false;
 
             ChatPoll& poll = activeIt->second;
-            // Accept only the exact message A-D or the exact quoted form "A"-"D".
-            // Do not trim: surrounding spaces or extra words must not count as votes.
-            std::string label = message;
-            if (label.size() == 3 && label.front() == '"' && label.back() == '"')
-                label = label.substr(1, 1);
-            label = strToLower(label);
-            if (label.size() != 1 || label[0] < 'a' || label[0] >= 'a' + (int)poll.options.size())
+            std::string text = strToLower(message);
+            char option = text[0];
+            if (option < 'a' || option >= 'a' + (int)poll.options.size())
+                return false;
+            if (text.size() > 1 && !std::isspace((unsigned char)text[1]))
                 return false;
 
             uint8_t playerId = actor->fields.PlayerId;
             if (!poll.eligible.count(playerId)) return true;
-            poll.votes[playerId] = label[0] - 'a';
+            poll.votes[playerId] = option - 'a';
             auto pd = GetPlayerData(actor);
             poll.voterNames[playerId] = pd != nullptr ? convert_from_string(NetworkedPlayerInfo_get_PlayerName(pd, NULL)) : "Jugador";
             if (actor == *Game::pLocalPlayer)
-                PollPrivate("Voto registrado: " + std::string(1, (char)std::toupper(label[0])));
+                PollPrivate("Voto registrado: " + std::string(1, (char)std::toupper(option)));
             if (poll.votes.size() >= poll.eligible.size()) PollFinish(poll.id, false);
             return true;
         }
