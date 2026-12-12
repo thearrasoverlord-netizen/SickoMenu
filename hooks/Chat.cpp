@@ -16,6 +16,7 @@
 #include <map>
 #include <deque>
 #include <chrono>
+#include <cstdint>
 
 #include <winhttp.h>
 #include "json.hpp"
@@ -863,7 +864,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 	"/kick", "/kickc", "/ban", "/banc",
 	"/warn", "/warnc", "/unwarn", "/unwarnc", "/checkwarns",
 	"/callmeeting", "/endmeeting", "/start", "/end",
-	"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai",
+	"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai", "/ship",
 	};
 
 	if (!KNOWN_COMMANDS.count(cmd) && cmd != "/preset") {
@@ -895,7 +896,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 		};
 
 	// TheSickMenu local utility commands. Remote players cannot execute local utilities.
-	if (cmd == "/8ball" || cmd == "/8br" || cmd == "/rnd" || cmd == "/selfinf" || cmd == "/tl" || cmd == "/ai") {
+	if (cmd == "/8ball" || cmd == "/8br" || cmd == "/rnd" || cmd == "/selfinf" || cmd == "/tl" || cmd == "/ai" || cmd == "/ship") {
 		if (!isLocal) return false;
 
 		auto parseQuoted = [&](const std::string& input, std::string& value) -> bool {
@@ -908,6 +909,98 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 			auto pd = GetPlayerData(actor);
 			return pd != NULL ? convert_from_string(NetworkedPlayerInfo_get_PlayerName(pd, NULL)) : "Player";
 		};
+
+		if (cmd == "/ship") {
+			auto skipSpaces = [&](size_t& pos) {
+				while (pos < rawArgs.size() && std::isspace((unsigned char)rawArgs[pos])) ++pos;
+			};
+			auto readQuotedName = [&](size_t& pos, std::string& value) -> bool {
+				skipSpaces(pos);
+				if (pos >= rawArgs.size() || rawArgs[pos] != '"') return false;
+				size_t end = rawArgs.find('"', pos + 1);
+				if (end == std::string::npos) return false;
+				value = rawArgs.substr(pos + 1, end - pos - 1);
+				if (value.empty()) return false;
+				pos = end + 1;
+				return true;
+			};
+
+			size_t pos = 0;
+			std::string obj1, obj2;
+			if (!readQuotedName(pos, obj1) || !readQuotedName(pos, obj2)) {
+				localWarn("Uso: /ship \"obj1\" \"obj2\" [<rnd>|porcentaje 0-100]");
+				return true;
+			}
+			skipSpaces(pos);
+
+			int percentage = 0;
+			std::string displayedPercentage;
+			if (pos == rawArgs.size()) {
+				// FNV-1a 64-bit hashes both names in order; no time/session/RNG dependency.
+				uint64_t hash = 14695981039346656037ull;
+				for (unsigned char ch : obj1) { hash ^= ch; hash *= 1099511628211ull; }
+				hash ^= 0xff;
+				hash *= 1099511628211ull;
+				for (unsigned char ch : obj2) { hash ^= ch; hash *= 1099511628211ull; }
+				percentage = (int)(hash % 101ull);
+				displayedPercentage = std::to_string(percentage);
+			}
+			else {
+				std::string valueFix = trim(rawArgs.substr(pos));
+				if (valueFix.find_first_of(" \t\r\n") != std::string::npos) {
+					localWarn("ValueFix invalido. Usa <rnd> o un numero entre 0 y 100.");
+					return true;
+				}
+				if (strToLower(valueFix) == "<rnd>") {
+					percentage = randi(0, 100);
+					displayedPercentage = std::to_string(percentage);
+				}
+				else {
+					try {
+						size_t parsed = 0;
+						double fixedValue = std::stod(valueFix, &parsed);
+						if (parsed != valueFix.size() || !std::isfinite(fixedValue) ||
+							fixedValue < 0.0 || fixedValue > 100.0) {
+							localWarn("Porcentaje invalido. Debe ser un numero finito entre 0 y 100.");
+							return true;
+						}
+						percentage = (int)std::floor(fixedValue);
+						displayedPercentage = valueFix;
+					}
+					catch (...) {
+						localWarn("ValueFix invalido. Usa <rnd> o un numero entre 0 y 100.");
+						return true;
+					}
+				}
+			}
+
+			std::string shipMessage;
+			if (percentage <= 5) shipMessage = "Mejor largate de acá";
+			else if (percentage <= 12) shipMessage = "Compartes algo: Que no existe el amor.";
+			else if (percentage <= 17) shipMessage = "Meh...";
+			else if (percentage <= 26) shipMessage = "Hay un poco de física y química";
+			else if (percentage <= 32) shipMessage = "Se pone interesante...";
+			else if (percentage <= 34) shipMessage = "Sabes, mejor no...";
+			else if (percentage <= 40) shipMessage = "No cantes victoria.";
+			else if (percentage <= 47) shipMessage = "A ambos les gusta algo en común";
+			else if (percentage <= 51) shipMessage = "Uuuuyyy";
+			else if (percentage <= 58) shipMessage = "Esto ya es humano siquiera?";
+			else if (percentage <= 63) shipMessage = "XD pero no";
+			else if (percentage <= 71) shipMessage = "Esto... Esto... Es amor?";
+			else if (percentage <= 83) shipMessage = "Uyy romance";
+			else if (percentage <= 87) shipMessage = "En este punto proponte...";
+			else if (percentage <= 91) shipMessage = "OKK";
+			else if (percentage <= 96) shipMessage = "CASI PERFECTO PERO SIRVE";
+			else if (percentage == 97) shipMessage = "ACEPTALO/A";
+			else if (percentage == 98) shipMessage = "CONSOLIDADO PARA SIEMPRE";
+			else if (percentage == 99) shipMessage = "Duele ese 1% pero meh";
+			else shipMessage = "Felicidades. Deberian casarse...";
+
+			std::string result = "Shippeando: " + obj1 + " + " + obj2 +
+				"\nTiene un " + displayedPercentage + "% de conexión.\n" + shipMessage;
+			PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(result), NULL);
+			return true;
+		}
 
 		if (cmd == "/8ball" || cmd == "/8br") {
 			std::string question;
@@ -1331,7 +1424,7 @@ void dChatController_AddChat(ChatController* __this, PlayerControl* sourcePlayer
 				"/help", "/h", "/cmds", "/color", "/colour", "/sicko", "/r", "/rules", "/s", "/start", "/end",
 				"/kick", "/kickc", "/ban", "/banc",
 				"/warn", "/w", "/warnc", "/unwarn", "/uw", "/unwarnc", "/checkwarns", "/cw",
-				"/callmeeting", "/endmeeting", "/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai",
+				"/callmeeting", "/endmeeting", "/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai", "/ship",
                 "/cpoll", "/startpoll", "/vote", "/endpoll", "/cancelpoll", "/polls", "/pollinfo", "/pollresult",
 			};
 			std::string firstWordLower = strToLower(message.substr(0, message.find(' ')));
@@ -1894,7 +1987,7 @@ void dChatController_SendFreeChat(ChatController* __this, MethodInfo* method) {
                 return;
             }
 			static const std::set<std::string> LOCAL_UTILITY_COMMANDS = {
-				"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai"
+				"/8ball", "/8br", "/rnd", "/selfinf", "/tl", "/ai", "/ship"
 			};
 			// Local utility commands run on every client; host-only moderation commands remain host-gated.
 			if (IsHost() || LOCAL_UTILITY_COMMANDS.count(localCommand) > 0) {
