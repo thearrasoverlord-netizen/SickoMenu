@@ -1030,8 +1030,29 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 			else if (percentage == 99) shipMessage = "Duele ese 1% pero meh";
 			else shipMessage = "Felicidades. Deberian casarse...";
 
+			// Build a portmanteau from the first half of obj1 and the second half of obj2.
+			// Split on UTF-8 character boundaries so accented names are not cut mid-byte.
+			auto utf8SplitPositions = [](const std::string& value) {
+				std::vector<size_t> positions;
+				for (size_t i = 0; i < value.size(); ++i) {
+					if ((static_cast<unsigned char>(value[i]) & 0xC0) != 0x80)
+						positions.push_back(i);
+				}
+				positions.push_back(value.size());
+				return positions;
+			};
+			auto firstPositions = utf8SplitPositions(obj1);
+			auto secondPositions = utf8SplitPositions(obj2);
+			size_t firstHalf = (firstPositions.size() - 1) / 2;
+			size_t secondHalf = (secondPositions.size() - 1) / 2;
+			std::string combinedName =
+				obj1.substr(0, firstPositions[firstHalf]) +
+				obj2.substr(secondPositions[(secondPositions.size() - 1) - secondHalf]);
+			if (combinedName.empty()) combinedName = obj1 + obj2;
+
 			std::string result = "Shippeando: " + obj1 + " + " + obj2 +
-				"\nTiene un " + displayedPercentage + "% de conexión.\n" + shipMessage;
+				"\nTiene un " + displayedPercentage + "% de conexión.\n" +
+				shipMessage + " - " + combinedName;
 			PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(result), NULL);
 			return true;
 		}
