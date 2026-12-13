@@ -274,7 +274,7 @@ namespace SettingsTab {
 				State.Save();
 			}
 
-			if (ToggleButton("Allow other mod users to see you're using SickoMenu", &State.ModDetection)) State.Save();
+			if (ToggleButton("Allow other mod users to see you're using SindicateMenu", &State.ModDetection)) State.Save();
 			/*ImGui::SameLine();
 			if (CustomListBoxInt(" ", &State.BroadcastedMod, MODS, 100.f * State.dpiScale)) State.Save();*/
 		}
@@ -773,7 +773,7 @@ namespace SettingsTab {
 					State.PlayerIdColor = ImVec4(1.f, 0.f, 0.f, 1.f);
 					State.LevelColor = ImVec4(0.f, 1.f, 0.f, 1.f);
 					State.PlatformColor = ImVec4(0.73f, 0.f, 1.f, 1.f);
-					State.ModUsageColor = ImVec4(1.f, 0.73f, 0.f, 1.f);
+					State.ModUsageColor = ImVec4(0.725f, 0.788f, 0.835f, 1.f);
 					State.NameCheckerColor = ImVec4(1.f, 0.67f, 0.f, 1.f);
 					State.FriendCodeColor = ImVec4(0.2f, 0.6f, 1.f, 1.f);
 					State.DaterNamesColor = ImVec4(1.f, 0.f, 0.f, 1.f);
