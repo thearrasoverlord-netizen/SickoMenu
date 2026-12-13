@@ -79,14 +79,22 @@ void HandleRpc(PlayerControl* player, uint8_t callId, MessageReader* reader) {
 	{
 		std::string version = SafelyReadString(reader);
 
-		std::string formattedVersion = "<#fb0>" + version + "</color>";
+		const bool isLocalPlayer = player == *Game::pLocalPlayer;
+		std::string formattedVersion = isLocalPlayer
+			? "<#D6CEBD>" + version + "</color>"
+			: "<#fb0>" + version + "</color>";
 		if (version.find("pr") != std::string::npos || version.find("rc") != std::string::npos) {
-			formattedVersion = "<#a700ff>" + version + "</color>";
+			formattedVersion = isLocalPlayer
+				? "<#B9C9D5>" + version + "</color>"
+				: "<#a700ff>" + version + "</color>";
 		}
 
 		if (State.modUsers.find(playerId) == State.modUsers.end() && MessageReader_get_BytesRemaining(reader, NULL) == 0) {
-			State.modUsers.insert({ playerId, { "<#ff006c>SickoMenu</color>", formattedVersion } });
-			STREAM_DEBUG("RPC Received for another SickoMenu user from " << ToString((Game::PlayerId)playerId));
+			const std::string modName = isLocalPlayer
+				? "<#777C80>SindicateMenu</color>"
+				: "<#ff006c>SickoMenu</color>";
+			State.modUsers.insert({ playerId, { modName, formattedVersion } });
+			STREAM_DEBUG("RPC Received for another " << (isLocalPlayer ? "SindicateMenu" : "SickoMenu") << " user from " << ToString((Game::PlayerId)playerId));
 			if (State.SMAC_CheckSicko) SMAC_OnCheatDetected(player, "SickoMenu User");
 		}
 	}
