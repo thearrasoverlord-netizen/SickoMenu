@@ -627,7 +627,7 @@ public:
     ImVec4 PlayerIdColor = ImVec4(1.f, 0.f, 0.f, 1.f);
     ImVec4 LevelColor = ImVec4(0.f, 1.f, 0.f, 1.f);
     ImVec4 PlatformColor = ImVec4(0.73f, 0.f, 1.f, 1.f);
-    ImVec4 ModUsageColor = ImVec4(1.f, 0.73f, 0.f, 1.f);
+    ImVec4 ModUsageColor = ImVec4(0.725f, 0.788f, 0.835f, 1.f);
     ImVec4 NameCheckerColor = ImVec4(1.f, 0.67f, 0.f, 1.f);
     ImVec4 FriendCodeColor = ImVec4(0.2f, 0.6f, 1.f, 1.f);
     ImVec4 DaterNamesColor = ImVec4(1.f, 0.f, 0.f, 1.f);
