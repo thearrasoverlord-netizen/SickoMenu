@@ -477,12 +477,12 @@ void dPlayerControl_FixedUpdate(PlayerControl* __this, MethodInfo* method) {
                     platformId = GetPlatformName(platform);
                 }
 
-                std::string sickoVersionText = "<#fb0>" + State.SickoVersion + "</color>";
+                std::string sickoVersionText = "<#D6CEBD>" + State.SickoVersion + "</color>";
                 if (State.SickoVersion.find("pr") != std::string::npos || State.SickoVersion.find("rc") != std::string::npos) {
-                    sickoVersionText = "<#a700ff>" + State.SickoVersion + "</color>";
+                    sickoVersionText = "<#B9C9D5>" + State.SickoVersion + "</color>";
                 }
                 std::string localPlayerMod = State.modUsers.find((*Game::pLocalPlayer)->fields.PlayerId) == State.modUsers.end() ?
-                    "<#ff006c>SickoMenu</color> " + sickoVersionText :
+                    "<#777C80>SindicateMenu</color> " + sickoVersionText :
                     State.modUsers.at((*Game::pLocalPlayer)->fields.PlayerId)[0];
                 /*if (State.ModDetection) {
                     switch (State.BroadcastedMod) {
@@ -503,7 +503,7 @@ void dPlayerControl_FixedUpdate(PlayerControl* __this, MethodInfo* method) {
                     }
                 }
                 if (__this == *Game::pLocalPlayer && userMod.empty() && State.ModDetection)
-                    userMod = "<#ff006c>SickoMenu</color> " + sickoVersionText;
+                    userMod = "<#777C80>SindicateMenu</color> " + sickoVersionText;
 
                 std::string modUsage = !userMod.empty() ?
                     std::format(" {}[{} User]</color>", getHexCodeFromImVec4(State.ModUsageColor),
