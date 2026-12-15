@@ -1457,7 +1457,7 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
                 }
                 else gradientDelay--;
             }
-            std::string watermarkText = /*State.AprilFoolsMode ? std::format(" • {} <#fb0>{}</color> <#ca08ff>[{} Mode]</color> by {}", sickoText,
+            std::string watermarkText = /*State.AprilFoolsMode ? std::format(" Â• {} <#fb0>{}</color> <#ca08ff>[{} Mode]</color> by {}", sickoText,
                 State.SickoVersion, State.DiddyPartyMode ? "Diddy Party" : (IsChatCensored() || IsStreamerMode() ? "F***son" : "Fuckson"), goatText) :*/
                 std::format(" \u2022 <b>{} {}</b> by <b>{}</b>", sickoText, versionText, goatText);
             std::string vsText = std::format("<size={}%>{}{}{}{}</color></size>",
@@ -1697,25 +1697,38 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
         if (IsHost() && State.Firework && local != nullptr && localData != nullptr &&
             (!local->fields.roleAssigned || localData->fields.RoleType == RoleTypes__Enum::Phantom)) {
             if (fireworkRpcDelay <= 0.f) {
-                RoleTypes__Enum prevRole = localData->fields.RoleType;
+                // Move to a new nearby position before showing one complete Phantom vanish/appear effect.
+                if (local->fields.NetTransform != nullptr) {
+                    Vector2 currentPosition = GetTrueAdjustedPosition(local);
+                    Vector2 randomPosition = {
+                        currentPosition.x + (float)randi(-10, 10),
+                        currentPosition.y + (float)randi(-10, 10)
+                    };
+                    CustomNetworkTransform_RpcSnapTo(local->fields.NetTransform, randomPosition, NULL);
+                }
 
+                Game::ColorId fireworkColor = State.FireworkColor == 0
+                    ? GetRandomColorId()
+                    : (Game::ColorId)std::clamp(State.FireworkColor - 1, 0, 18);
+                PlayerControl_RpcSetColor(local, fireworkColor, NULL);
+
+                RoleTypes__Enum prevRole = localData->fields.RoleType;
                 auto writer = BeginPackedMessage();
 
                 if (!local->fields.roleAssigned && prevRole != RoleTypes__Enum::Phantom) {
-                    // set our role temporarily to phantom to show the animation for everyone
+                    // Temporarily assign Phantom so the vanilla vanish effect is available in the lobby.
                     RoleManager_SetRole(Game::RoleManager.GetInstance(), local, RoleTypes__Enum::Phantom, NULL);
                     BeginSubMessage(writer, local->fields._.NetId);
                     MessageWriter_WriteByte(writer, (uint8_t)RpcCalls__Enum::SetRole, NULL);
                     MessageWriter_WriteUShort(writer, (uint16_t)RoleTypes__Enum::Phantom, NULL);
-                    MessageWriter_WriteBoolean(writer, true, NULL); // the role should be able to be overridden
+                    MessageWriter_WriteBoolean(writer, true, NULL);
                     EndSubMessage(writer);
                 }
 
+                // One vanish + appear pair is one complete Phantom effect.
                 for (size_t i = 0; i < 2; ++i) {
                     bool isAppearing = (bool)i;
-
                     dPlayerControl_SetRoleInvisibility(local, !isAppearing, true, true, NULL);
-
                     BeginSubMessage(writer, local->fields._.NetId);
                     MessageWriter_WriteByte(writer, (uint8_t)(isAppearing ? RpcCalls__Enum::StartAppear : RpcCalls__Enum::StartVanish), NULL);
                     if (isAppearing) MessageWriter_WriteBoolean(writer, true, NULL);
@@ -1723,18 +1736,16 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
                 }
 
                 if (!local->fields.roleAssigned && prevRole != RoleTypes__Enum::Phantom) {
-                    // reset our role
                     RoleManager_SetRole(Game::RoleManager.GetInstance(), local, prevRole, NULL);
                     BeginSubMessage(writer, local->fields._.NetId);
                     MessageWriter_WriteByte(writer, (uint8_t)RpcCalls__Enum::SetRole, NULL);
                     MessageWriter_WriteUShort(writer, (uint16_t)prevRole, NULL);
-                    MessageWriter_WriteBoolean(writer, true, NULL); // the role should be able to be overridden
+                    MessageWriter_WriteBoolean(writer, true, NULL);
                     EndSubMessage(writer);
                 }
 
                 EndPackedMessage(writer);
-
-                fireworkRpcDelay = 0.1f;
+                fireworkRpcDelay = std::clamp(State.FireworkDelay, 0.1f, 10.f);
             }
             else fireworkRpcDelay -= Time_get_deltaTime(NULL);
         }
