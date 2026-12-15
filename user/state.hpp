@@ -797,6 +797,9 @@ public:
     int FireworkIY = -10;
     int FireworkFX = 10;
     int FireworkFY = 10;
+    bool FireworkOriginalStateSaved = false;
+    Vector2 FireworkOriginalPosition = { 0.f, 0.f };
+    int FireworkOriginalColor = 0;
     bool AllowPreferredColor = false;
 
     bool murderLoop = false;
