@@ -624,8 +624,27 @@ namespace HostTab {
 
                 if ((*Game::pLocalPlayer != nullptr && GetPlayerData(*Game::pLocalPlayer) != nullptr &&
                     (!(*Game::pLocalPlayer)->fields.roleAssigned || GetPlayerData(*Game::pLocalPlayer)->fields.RoleType == RoleTypes__Enum::Phantom)) &&
-                    ToggleButton("Firework", &State.Firework)) {
+                    ToggleButton("2027 FRICKIN FIREWORKS", &State.Firework)) {
                     State.Save();
+                }
+
+                if (State.Firework) {
+                    ImGui::Indent();
+                    if (ImGui::SliderFloat("Delay", &State.FireworkDelay, 0.1f, 10.f, "%.1fs")) {
+                        State.FireworkDelay = std::clamp(State.FireworkDelay, 0.1f, 10.f);
+                        State.Save();
+                    }
+
+                    static const std::vector<const char*> FIREWORK_COLORS = [] {
+                        std::vector<const char*> colors = { "Cycle colours" };
+                        colors.insert(colors.end(), HOSTCOLORS.begin(), HOSTCOLORS.end());
+                        return colors;
+                    }();
+                    if (CustomListBoxInt("Colors to switch", &State.FireworkColor, FIREWORK_COLORS, 200.f * State.dpiScale)) {
+                        State.FireworkColor = std::clamp(State.FireworkColor, 0, (int)HOSTCOLORS.size());
+                        State.Save();
+                    }
+                    ImGui::Unindent();
                 }
 
                 if (ToggleButton("Force Color for Everyone", &State.ForceColorForEveryone)) {
