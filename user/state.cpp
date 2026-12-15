@@ -179,6 +179,8 @@ void Settings::Load() {
         JSON_TRYGET("AutoFakeRole", this->AutoFakeRole);
         JSON_TRYGET("PauseVentBlockingWhileVenting", this->PauseVentBlockingWhileVenting);
         JSON_TRYGET("RandomSpawns", this->RandomSpawns);
+        JSON_TRYGET("FireworkDelay", this->FireworkDelay);
+        JSON_TRYGET("FireworkColor", this->FireworkColor);
 
         JSON_TRYGET("AutoApplyHostPreset", this->AutoApplyHostPreset);
         if (j.contains("HostPresets") && j["HostPresets"].is_array()) {
@@ -914,6 +916,8 @@ void Settings::Save() {
                 { "AutoFakeRole", this->AutoFakeRole },
                 { "PauseVentBlockingWhileVenting", this->PauseVentBlockingWhileVenting },
                 { "RandomSpawns", this->RandomSpawns },
+                { "FireworkDelay", this->FireworkDelay },
+                { "FireworkColor", this->FireworkColor },
 
                 { "NoGameEnd", this->NoGameEnd },
                 { "DisableMeetings", this->DisableMeetings },
