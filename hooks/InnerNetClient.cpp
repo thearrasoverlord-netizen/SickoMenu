@@ -222,6 +222,7 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
                     State.FreeCam = false; //moving after game start / on joining new game
                     State.ChatFocused = false; //failsafe
                     State.Firework = false;
+                    State.FireworkOriginalStateSaved = false;
                 }
             }
             else {
