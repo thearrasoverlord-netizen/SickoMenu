@@ -1699,10 +1699,13 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
             if (fireworkRpcDelay <= 0.f) {
                 // Teleport to a random nearby position before the single Phantom effect.
                 if (local->fields.NetTransform != nullptr) {
-                    Vector2 currentPosition = GetTrueAdjustedPosition(local);
+                    int minX = std::min(State.FireworkIX, State.FireworkFX);
+                    int maxX = std::max(State.FireworkIX, State.FireworkFX);
+                    int minY = std::min(State.FireworkIY, State.FireworkFY);
+                    int maxY = std::max(State.FireworkIY, State.FireworkFY);
                     Vector2 randomPosition = {
-                        currentPosition.x + (float)randi(-10, 10),
-                        currentPosition.y + (float)randi(-10, 10)
+                        (float)randi(minX, maxX),
+                        (float)randi(minY, maxY)
                     };
                     CustomNetworkTransform_RpcSnapTo(local->fields.NetTransform, randomPosition, NULL);
                 }
