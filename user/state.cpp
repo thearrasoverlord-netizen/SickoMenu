@@ -181,6 +181,10 @@ void Settings::Load() {
         JSON_TRYGET("RandomSpawns", this->RandomSpawns);
         JSON_TRYGET("FireworkDelay", this->FireworkDelay);
         JSON_TRYGET("FireworkColor", this->FireworkColor);
+        JSON_TRYGET("FireworkIX", this->FireworkIX);
+        JSON_TRYGET("FireworkIY", this->FireworkIY);
+        JSON_TRYGET("FireworkFX", this->FireworkFX);
+        JSON_TRYGET("FireworkFY", this->FireworkFY);
 
         JSON_TRYGET("AutoApplyHostPreset", this->AutoApplyHostPreset);
         if (j.contains("HostPresets") && j["HostPresets"].is_array()) {
@@ -918,6 +922,10 @@ void Settings::Save() {
                 { "RandomSpawns", this->RandomSpawns },
                 { "FireworkDelay", this->FireworkDelay },
                 { "FireworkColor", this->FireworkColor },
+                { "FireworkIX", this->FireworkIX },
+                { "FireworkIY", this->FireworkIY },
+                { "FireworkFX", this->FireworkFX },
+                { "FireworkFY", this->FireworkFY },
 
                 { "NoGameEnd", this->NoGameEnd },
                 { "DisableMeetings", this->DisableMeetings },
