@@ -751,6 +751,15 @@ namespace HostTab {
                         State.FireworkColor = std::clamp(State.FireworkColor, 0, (int)HOSTCOLORS.size());
                         State.Save();
                     }
+
+                    ImGui::TextUnformatted("Explosion area (rectangle)");
+                    bool fireworkAreaChanged = false;
+                    fireworkAreaChanged |= ImGui::InputInt("IX", &State.FireworkIX);
+                    fireworkAreaChanged |= ImGui::InputInt("IY", &State.FireworkIY);
+                    fireworkAreaChanged |= ImGui::InputInt("FX", &State.FireworkFX);
+                    fireworkAreaChanged |= ImGui::InputInt("FY", &State.FireworkFY);
+                    if (fireworkAreaChanged) State.Save();
+
                     ImGui::Unindent();
                 }
 
