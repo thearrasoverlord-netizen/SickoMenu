@@ -1694,6 +1694,35 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
         auto localData = GetPlayerData(local);
         static float fireworkRpcDelay = 0.f;
 
+        // Save the player's starting position and color once, then enable FreeCam.
+        if (State.Firework && !State.FireworkOriginalStateSaved && local != nullptr && localData != nullptr) {
+            State.FireworkOriginalPosition = PlayerControl_GetTruePosition(local, NULL);
+            auto originalOutfit = GetPlayerOutfit(localData);
+            if (originalOutfit != nullptr)
+                State.FireworkOriginalColor = originalOutfit->fields.ColorId;
+            State.FireworkOriginalStateSaved = true;
+            State.FreeCam = true;
+
+            auto mainCamera = Camera_get_main(NULL);
+            if (mainCamera != nullptr) {
+                auto cameraTransform = Component_get_transform((Component_1*)mainCamera, NULL);
+                auto cameraPosition = Transform_get_position(cameraTransform, NULL);
+                State.camPos = { cameraPosition.x, cameraPosition.y };
+            }
+        }
+        // Restore the player's original position and color when the mode is turned off.
+        else if (!State.Firework && State.FireworkOriginalStateSaved) {
+            if (local != nullptr) {
+                if (local->fields.NetTransform != nullptr)
+                    CustomNetworkTransform_RpcSnapTo(local->fields.NetTransform, State.FireworkOriginalPosition, NULL);
+                PlayerControl_RpcSetColor(local, (Game::ColorId)State.FireworkOriginalColor, NULL);
+            }
+            State.FreeCam = false;
+            State.camPos = { NULL, NULL };
+            State.FireworkOriginalStateSaved = false;
+            fireworkRpcDelay = 0.f;
+        }
+
         if (IsHost() && State.Firework && local != nullptr && localData != nullptr &&
             (!local->fields.roleAssigned || localData->fields.RoleType == RoleTypes__Enum::Phantom)) {
             if (fireworkRpcDelay <= 0.f) {
