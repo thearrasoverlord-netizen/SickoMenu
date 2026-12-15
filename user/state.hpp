@@ -786,6 +786,8 @@ public:
     RoleType HostRoleToSet = RoleType::Impostor;
 
     bool Firework = false;
+    float FireworkDelay = 0.5f;
+    int FireworkColor = 0; // 0 = Cycle colours, 1..19 = fixed color ID + 1
     bool AllowPreferredColor = false;
 
     bool murderLoop = false;
