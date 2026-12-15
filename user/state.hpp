@@ -793,6 +793,10 @@ public:
     bool Firework = false;
     float FireworkDelay = 0.5f;
     int FireworkColor = 0; // 0 = Cycle colours, 1..19 = fixed color ID + 1
+    int FireworkIX = -10;
+    int FireworkIY = -10;
+    int FireworkFX = 10;
+    int FireworkFY = 10;
     bool AllowPreferredColor = false;
 
     bool murderLoop = false;
