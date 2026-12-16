@@ -103,6 +103,7 @@ void ChangeFriendsListButtonColors(FriendsListButton* friendsListButton, Color c
 
 void dHudManager_Update(HudManager* __this, MethodInfo* method) {
     if (State.ShowHookLogs) Log.HookDebug("Hook dHudManager_Update executed", false);
+    ProcessPendingSMAIResponses();
     try {
         static bool bChatAlwaysActivePrevious = false;
         if (bChatAlwaysActivePrevious != State.ChatAlwaysActive)
