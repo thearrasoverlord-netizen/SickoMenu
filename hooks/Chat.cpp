@@ -1235,12 +1235,7 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 			else {
 				auto pd = GetPlayerData(actor);
 				std::string playerId = pd != NULL ? std::to_string(actor->fields.PlayerId) : "unknown";
-				if (StartSMAIRequest(rawArgs, playerId)) {
-					localWarn("SMAI is processing your request in the background...");
-				}
-				else {
-					localWarn("SMAI is already processing a request. Please wait.");
-				}
+				StartSMAIRequest(rawArgs, playerId);
 			}
 		}
 
