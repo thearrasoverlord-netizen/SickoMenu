@@ -729,10 +729,20 @@ namespace HostTab {
 
                 CustomListBoxIntColored("Select Color", &State.HostSelectedColorId, HOSTCOLORS, 85.0f * State.dpiScale, ImVec4(0.f, 0.f, 0.f, 0.f), 0, "", COLOR_NAMES_COLOR, IM_ARRAYSIZE(COLOR_NAMES_COLOR));
 
-                if ((*Game::pLocalPlayer != nullptr && GetPlayerData(*Game::pLocalPlayer) != nullptr &&
-                    (!(*Game::pLocalPlayer)->fields.roleAssigned || GetPlayerData(*Game::pLocalPlayer)->fields.RoleType == RoleTypes__Enum::Phantom)) &&
-                    ToggleButton("2027 FRICKIN FIREWORKS", &State.Firework)) {
+                auto fireworkPlayer = *Game::pLocalPlayer;
+                auto fireworkPlayerData = fireworkPlayer != nullptr ? GetPlayerData(fireworkPlayer) : nullptr;
+                bool canUsePhantomFireworks = fireworkPlayerData != nullptr &&
+                    (!fireworkPlayer->fields.roleAssigned || fireworkPlayerData->fields.RoleType == RoleTypes__Enum::Phantom);
+
+                if (canUsePhantomFireworks && ToggleButton("2027 FRICKIN FIREWORKS", &State.Firework)) {
                     State.Save();
+                }
+
+                // These one-shot controls are independent from the automatic Fireworks toggle.
+                if (canUsePhantomFireworks) {
+                    if (AnimatedButton("Firework Once")) State.FireworkOnceRequested = true;
+                    ImGui::SameLine();
+                    if (AnimatedButton("Explode anim")) State.FireworkExplodeAnimRequested = true;
                 }
 
                 if (State.Firework) {
