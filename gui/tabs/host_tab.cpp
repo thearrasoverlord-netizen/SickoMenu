@@ -740,9 +740,11 @@ namespace HostTab {
 
                 // These one-shot controls are independent from the automatic Fireworks toggle.
                 if (canUsePhantomFireworks) {
-                    if (AnimatedButton("Firework Once")) State.FireworkOnceRequested = true;
+                    bool fireworkAnimationIdle = State.FireworkAnimationStage == 0 &&
+                        !State.FireworkOnceRequested && !State.FireworkExplodeAnimRequested;
+                    if (AnimatedButton("Firework Once") && fireworkAnimationIdle) State.FireworkOnceRequested = true;
                     ImGui::SameLine();
-                    if (AnimatedButton("Explode anim")) State.FireworkExplodeAnimRequested = true;
+                    if (AnimatedButton("Explode anim") && fireworkAnimationIdle) State.FireworkExplodeAnimRequested = true;
                 }
 
                 if (State.Firework) {
