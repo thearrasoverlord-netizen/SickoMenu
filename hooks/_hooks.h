@@ -24,6 +24,7 @@ void dChatController_SetVisible(ChatController* __this, bool visible, MethodInfo
 void dGameStartManager_Update(GameStartManager* __this, MethodInfo* method);
 void dGameStartManager_ReallyBegin(GameStartManager* __this, bool neverShow, MethodInfo* method);
 void dHudManager_Update(HudManager* __this, MethodInfo* method);
+void ProcessPendingSMAIResponses();
 Vector3 dCamera_ScreenToWorldPoint(Camera* __this, Vector3 position, MethodInfo* method);
 void dKeyboardJoystick_Update(KeyboardJoystick* __this, MethodInfo* method);
 void dScreenJoystick_FixedUpdate(ScreenJoystick* __this, MethodInfo* method);
