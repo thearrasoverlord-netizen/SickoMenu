@@ -100,6 +100,10 @@ static void onGameEnd() {
         State.ChatSpamMode = 0;
         State.HasSpawnedIn = false;
         State.Firework = false;
+        State.FireworkOnceRequested = false;
+        State.FireworkExplodeAnimRequested = false;
+        State.FireworkAnimationStage = 0;
+        State.FireworkAnimationFrames = 0;
         
         State.VoteOffPlayerId = Game::HasNotVoted;
 
@@ -223,6 +227,10 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
                     State.ChatFocused = false; //failsafe
                     State.Firework = false;
                     State.FireworkOriginalStateSaved = false;
+                    State.FireworkOnceRequested = false;
+                    State.FireworkExplodeAnimRequested = false;
+                    State.FireworkAnimationStage = 0;
+                    State.FireworkAnimationFrames = 0;
                 }
             }
             else {
@@ -1695,6 +1703,111 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
         auto localData = GetPlayerData(local);
         static float fireworkRpcDelay = 0.f;
 
+        // Shared Phantom vanish/appear effect used by automatic and one-shot fireworks.
+        auto playPhantomFirework = [&](Game::ColorId effectColor) {
+            if (local->fields.NetTransform != nullptr) {
+                int minX = (std::min)(State.FireworkIX, State.FireworkFX);
+                int maxX = (std::max)(State.FireworkIX, State.FireworkFX);
+                int minY = (std::min)(State.FireworkIY, State.FireworkFY);
+                int maxY = (std::max)(State.FireworkIY, State.FireworkFY);
+                Vector2 randomPosition = {
+                    (float)randi(minX, maxX),
+                    (float)randi(minY, maxY)
+                };
+                CustomNetworkTransform_RpcSnapTo(local->fields.NetTransform, randomPosition, NULL);
+            }
+
+            PlayerControl_RpcSetColor(local, effectColor, NULL);
+
+            RoleTypes__Enum prevRole = localData->fields.RoleType;
+            bool temporarilySetPhantom = !local->fields.roleAssigned && prevRole != RoleTypes__Enum::Phantom;
+            auto writer = BeginPackedMessage();
+
+            if (temporarilySetPhantom) {
+                RoleManager_SetRole(Game::RoleManager.GetInstance(), local, RoleTypes__Enum::Phantom, NULL);
+                BeginSubMessage(writer, local->fields._.NetId);
+                MessageWriter_WriteByte(writer, (uint8_t)RpcCalls__Enum::SetRole, NULL);
+                MessageWriter_WriteUShort(writer, (uint16_t)RoleTypes__Enum::Phantom, NULL);
+                MessageWriter_WriteBoolean(writer, true, NULL);
+                EndSubMessage(writer);
+            }
+
+            // One complete Phantom vanish + appear pair.
+            for (size_t i = 0; i < 2; ++i) {
+                bool isAppearing = (bool)i;
+                dPlayerControl_SetRoleInvisibility(local, !isAppearing, true, true, NULL);
+                BeginSubMessage(writer, local->fields._.NetId);
+                MessageWriter_WriteByte(writer, (uint8_t)(isAppearing ? RpcCalls__Enum::StartAppear : RpcCalls__Enum::StartVanish), NULL);
+                if (isAppearing) MessageWriter_WriteBoolean(writer, true, NULL);
+                EndSubMessage(writer);
+            }
+
+            if (temporarilySetPhantom) {
+                RoleManager_SetRole(Game::RoleManager.GetInstance(), local, prevRole, NULL);
+                BeginSubMessage(writer, local->fields._.NetId);
+                MessageWriter_WriteByte(writer, (uint8_t)RpcCalls__Enum::SetRole, NULL);
+                MessageWriter_WriteUShort(writer, (uint16_t)prevRole, NULL);
+                MessageWriter_WriteBoolean(writer, true, NULL);
+                EndSubMessage(writer);
+            }
+
+            EndPackedMessage(writer);
+        };
+
+        bool canRunPhantomFireworks = IsHost() && local != nullptr && localData != nullptr &&
+            (!local->fields.roleAssigned || localData->fields.RoleType == RoleTypes__Enum::Phantom);
+        bool manualFireworkStarted = false;
+
+        // Start a manual animation without enabling or changing State.Firework.
+        if (canRunPhantomFireworks && State.FireworkAnimationStage == 0 &&
+            (State.FireworkOnceRequested || State.FireworkExplodeAnimRequested)) {
+            bool explodeAnimation = State.FireworkExplodeAnimRequested;
+            State.FireworkOnceRequested = false;
+            State.FireworkExplodeAnimRequested = false;
+
+            State.FireworkAnimationOriginalPosition = PlayerControl_GetTruePosition(local, NULL);
+            auto originalOutfit = GetPlayerOutfit(localData);
+            if (originalOutfit != nullptr)
+                State.FireworkAnimationOriginalColor = originalOutfit->fields.ColorId;
+
+            State.FireworkAnimationFrames = 5;
+            if (explodeAnimation) {
+                // Black Phantom effect; after five frames the orange effect follows.
+                playPhantomFirework((Game::ColorId)6);
+                State.FireworkAnimationStage = 2;
+            }
+            else {
+                Game::ColorId effectColor = State.FireworkColor == 0
+                    ? GetRandomColorId()
+                    : (Game::ColorId)std::clamp(State.FireworkColor - 1, 0, 18);
+                playPhantomFirework(effectColor);
+                State.FireworkAnimationStage = 1;
+            }
+            manualFireworkStarted = true;
+        }
+
+        // Advance the one-shot sequence by frames, then restore the player's original state.
+        if (local != nullptr && localData != nullptr && !manualFireworkStarted &&
+            State.FireworkAnimationStage != 0) {
+            if (State.FireworkAnimationFrames > 0)
+                --State.FireworkAnimationFrames;
+
+            if (State.FireworkAnimationFrames <= 0) {
+                if (State.FireworkAnimationStage == 2) {
+                    playPhantomFirework((Game::ColorId)4); // Orange
+                    State.FireworkAnimationStage = 3;
+                    State.FireworkAnimationFrames = 5;
+                }
+                else {
+                    if (local->fields.NetTransform != nullptr)
+                        CustomNetworkTransform_RpcSnapTo(local->fields.NetTransform, State.FireworkAnimationOriginalPosition, NULL);
+                    PlayerControl_RpcSetColor(local, (Game::ColorId)State.FireworkAnimationOriginalColor, NULL);
+                    State.FireworkAnimationStage = 0;
+                    State.FireworkAnimationFrames = 0;
+                }
+            }
+        }
+
         // Save the player's starting position and color once, then enable FreeCam.
         if (State.Firework && !State.FireworkOriginalStateSaved && local != nullptr && localData != nullptr) {
             State.FireworkOriginalPosition = PlayerControl_GetTruePosition(local, NULL);
@@ -1711,8 +1824,8 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
                 State.camPos = { cameraPosition.x, cameraPosition.y };
             }
         }
-        // Restore the player's original position and color when the mode is turned off.
-        else if (!State.Firework && State.FireworkOriginalStateSaved) {
+        // Restore the automatic mode's original state after any manual animation finishes.
+        else if (!State.Firework && State.FireworkOriginalStateSaved && State.FireworkAnimationStage == 0) {
             if (local != nullptr) {
                 if (local->fields.NetTransform != nullptr)
                     CustomNetworkTransform_RpcSnapTo(local->fields.NetTransform, State.FireworkOriginalPosition, NULL);
@@ -1724,59 +1837,14 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
             fireworkRpcDelay = 0.f;
         }
 
-        if (IsHost() && State.Firework && local != nullptr && localData != nullptr &&
+        if (IsHost() && State.Firework && State.FireworkAnimationStage == 0 &&
+            local != nullptr && localData != nullptr &&
             (!local->fields.roleAssigned || localData->fields.RoleType == RoleTypes__Enum::Phantom)) {
             if (fireworkRpcDelay <= 0.f) {
-                // Teleport to a random nearby position before the single Phantom effect.
-                if (local->fields.NetTransform != nullptr) {
-                    int minX = (std::min)(State.FireworkIX, State.FireworkFX);
-                    int maxX = (std::max)(State.FireworkIX, State.FireworkFX);
-                    int minY = (std::min)(State.FireworkIY, State.FireworkFY);
-                    int maxY = (std::max)(State.FireworkIY, State.FireworkFY);
-                    Vector2 randomPosition = {
-                        (float)randi(minX, maxX),
-                        (float)randi(minY, maxY)
-                    };
-                    CustomNetworkTransform_RpcSnapTo(local->fields.NetTransform, randomPosition, NULL);
-                }
-
                 Game::ColorId fireworkColor = State.FireworkColor == 0
                     ? GetRandomColorId()
                     : (Game::ColorId)std::clamp(State.FireworkColor - 1, 0, 18);
-                PlayerControl_RpcSetColor(local, fireworkColor, NULL);
-
-                RoleTypes__Enum prevRole = localData->fields.RoleType;
-                auto writer = BeginPackedMessage();
-
-                if (!local->fields.roleAssigned && prevRole != RoleTypes__Enum::Phantom) {
-                    RoleManager_SetRole(Game::RoleManager.GetInstance(), local, RoleTypes__Enum::Phantom, NULL);
-                    BeginSubMessage(writer, local->fields._.NetId);
-                    MessageWriter_WriteByte(writer, (uint8_t)RpcCalls__Enum::SetRole, NULL);
-                    MessageWriter_WriteUShort(writer, (uint16_t)RoleTypes__Enum::Phantom, NULL);
-                    MessageWriter_WriteBoolean(writer, true, NULL);
-                    EndSubMessage(writer);
-                }
-
-                // One vanish + appear pair per cycle.
-                for (size_t i = 0; i < 2; ++i) {
-                    bool isAppearing = (bool)i;
-                    dPlayerControl_SetRoleInvisibility(local, !isAppearing, true, true, NULL);
-                    BeginSubMessage(writer, local->fields._.NetId);
-                    MessageWriter_WriteByte(writer, (uint8_t)(isAppearing ? RpcCalls__Enum::StartAppear : RpcCalls__Enum::StartVanish), NULL);
-                    if (isAppearing) MessageWriter_WriteBoolean(writer, true, NULL);
-                    EndSubMessage(writer);
-                }
-
-                if (!local->fields.roleAssigned && prevRole != RoleTypes__Enum::Phantom) {
-                    RoleManager_SetRole(Game::RoleManager.GetInstance(), local, prevRole, NULL);
-                    BeginSubMessage(writer, local->fields._.NetId);
-                    MessageWriter_WriteByte(writer, (uint8_t)RpcCalls__Enum::SetRole, NULL);
-                    MessageWriter_WriteUShort(writer, (uint16_t)prevRole, NULL);
-                    MessageWriter_WriteBoolean(writer, true, NULL);
-                    EndSubMessage(writer);
-                }
-
-                EndPackedMessage(writer);
+                playPhantomFirework(fireworkColor);
                 fireworkRpcDelay = std::clamp(State.FireworkDelay, 0.1f, 10.f);
             }
             else fireworkRpcDelay -= Time_get_deltaTime(NULL);
