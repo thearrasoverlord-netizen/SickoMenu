@@ -1809,7 +1809,8 @@ void dInnerNetClient_Update(InnerNetClient* __this, MethodInfo* method) {
         }
 
         // Save the player's starting position and color once, then enable FreeCam.
-        if (State.Firework && !State.FireworkOriginalStateSaved && local != nullptr && localData != nullptr) {
+        if (State.Firework && !State.FireworkOriginalStateSaved && State.FireworkAnimationStage == 0 &&
+            local != nullptr && localData != nullptr) {
             State.FireworkOriginalPosition = PlayerControl_GetTruePosition(local, NULL);
             auto originalOutfit = GetPlayerOutfit(localData);
             if (originalOutfit != nullptr)
