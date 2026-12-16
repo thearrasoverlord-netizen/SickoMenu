@@ -800,6 +800,14 @@ public:
     bool FireworkOriginalStateSaved = false;
     Vector2 FireworkOriginalPosition = { 0.f, 0.f };
     int FireworkOriginalColor = 0;
+
+    // One-shot Phantom firework controls and their short animation state machine.
+    bool FireworkOnceRequested = false;
+    bool FireworkExplodeAnimRequested = false;
+    int FireworkAnimationStage = 0; // 0 = idle, 1 = restore one-shot, 2 = wait for orange, 3 = restore explode animation
+    int FireworkAnimationFrames = 0;
+    Vector2 FireworkAnimationOriginalPosition = { 0.f, 0.f };
+    int FireworkAnimationOriginalColor = 0;
     bool AllowPreferredColor = false;
 
     bool murderLoop = false;
