@@ -11,6 +11,10 @@
 #include <cstdlib>
 #include <iomanip>
 #include <cmath>
+#include <atomic>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 #include <winhttp.h>
 #include "json.hpp"
@@ -120,6 +124,64 @@ static bool AskSMAI(const std::string& prompt, const std::string& playerId, std:
 	catch (...) { return false; }
 }
 
+
+struct SMAIResult {
+	bool success = false;
+	std::string answer;
+};
+
+static std::mutex g_smaiResultMutex;
+static std::deque<SMAIResult> g_smaiResults;
+static std::atomic<bool> g_smaiRequestInFlight{ false };
+
+// Starts network work on a worker thread. The worker never calls Unity/IL2CPP APIs.
+static bool StartSMAIRequest(const std::string& prompt, const std::string& playerId) {
+	bool expected = false;
+	if (!g_smaiRequestInFlight.compare_exchange_strong(expected, true)) return false;
+
+	try {
+		std::thread([prompt, playerId]() {
+			SMAIResult result;
+			try {
+				result.success = AskSMAI(prompt, playerId, result.answer);
+			}
+			catch (...) {
+				result.success = false;
+			}
+
+			std::lock_guard<std::mutex> lock(g_smaiResultMutex);
+			g_smaiResults.emplace_back(std::move(result));
+		}).detach();
+		return true;
+	}
+	catch (...) {
+		g_smaiRequestInFlight.store(false);
+		return false;
+	}
+}
+
+// Called from HudManager.Update on the Unity main thread.
+void ProcessPendingSMAIResponses() {
+	std::deque<SMAIResult> pending;
+	{
+		std::lock_guard<std::mutex> lock(g_smaiResultMutex);
+		pending.swap(g_smaiResults);
+	}
+
+	for (auto& result : pending) {
+		g_smaiRequestInFlight.store(false);
+		if (!*Game::pLocalPlayer) continue;
+
+		if (result.success) {
+			if (result.answer.size() > 120) result.answer.resize(120);
+			PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(result.answer), NULL);
+		}
+		else {
+			PlayerControl_RpcSendChat(*Game::pLocalPlayer,
+				convert_to_string("SMAI request failed. Check BOT_API_TOKEN and the backend connection."), NULL);
+		}
+	}
+}
 
 static float copyNotificationTimer = 0.f;
 static bool isTextCut = false;
@@ -634,13 +696,11 @@ static bool HandleChatCommand(PlayerControl* actor, const std::string& message) 
 			else {
 				auto pd = GetPlayerData(actor);
 				std::string playerId = pd != NULL ? std::to_string(actor->fields.PlayerId) : "unknown";
-				std::string answer;
-				if (AskSMAI(rawArgs, playerId, answer)) {
-					if (answer.size() > 120) answer.resize(120);
-					PlayerControl_RpcSendChat(*Game::pLocalPlayer, convert_to_string(answer), NULL);
+				if (StartSMAIRequest(rawArgs, playerId)) {
+					localWarn("SMAI is processing your request in the background...");
 				}
 				else {
-					localWarn("SMAI request failed. Set BOT_API_TOKEN as an environment variable and try again.");
+					localWarn("SMAI is already processing a request. Please wait.");
 				}
 			}
 		}
