@@ -2,6 +2,9 @@ name: Build Project
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/2027-frickin-fireworks-green-red-light
 
 jobs:
   build:
