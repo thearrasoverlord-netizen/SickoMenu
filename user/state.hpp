@@ -146,6 +146,8 @@ public:
     bool GreenRedLightMode = false;
     bool ShapeNShiftMode = false;
     bool UltimateHidersMode = false;
+    float UltimateHidersPhantomDuration = 5.f;
+    float UltimateHidersLightsInterval = 20.f;
     bool GreenRedLightIsGreen = true;
     bool GreenRedLightEnding = false;
     float SpeedrunTimer = 0.f;
