@@ -145,6 +145,7 @@ public:
     bool TaskSpeedrun = false;
     bool GreenRedLightMode = false;
     bool ShapeNShiftMode = false;
+    bool UltimateHidersMode = false;
     bool GreenRedLightIsGreen = true;
     bool GreenRedLightEnding = false;
     float SpeedrunTimer = 0.f;
