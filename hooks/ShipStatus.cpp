@@ -164,7 +164,7 @@ void dShipStatus_HandleRpc(ShipStatus* __this, uint8_t callId, MessageReader* re
         systemType == SystemTypes__Enum::Decontamination3 ||
         (callId == 35 && systemType == SystemTypes__Enum::MedBay))
         return ShipStatus_HandleRpc(__this, callId, reader, method);
-    if (!State.PanicMode && State.DisableSabotages && IsHost()) return;
+    if (!State.PanicMode && State.DisableSabotages && IsHost() && !State.UltimateHidersMode) return;
     if (!State.PanicMode && callId == (uint8_t)RpcCalls__Enum::CloseDoorsOfType &&
         State.DisabledSabotageTypes.count((int)SystemTypes__Enum::Doors))
         return;
@@ -235,7 +235,7 @@ void dShipStatus_UpdateSystem(ShipStatus* __this, SystemTypes__Enum systemType, 
         systemType == SystemTypes__Enum::Electrical && amount < 128)
         return; // Light switches cannot be repaired during Red Light.
 
-    if (!State.PanicMode && State.DisableSabotages && IsHost()) return;
+    if (!State.PanicMode && State.DisableSabotages && IsHost() && !State.UltimateHidersMode) return;
 
     if (!State.PanicMode && IsHost() && IsSabotageTriggerAmount(systemType, amount)) {
         if (State.DisabledSabotageTypes.count((int)systemType)) {
