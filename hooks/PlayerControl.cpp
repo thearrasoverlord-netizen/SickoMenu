@@ -26,6 +26,80 @@ struct PlayerActivityInfo {
 
 std::unordered_map<int, PlayerActivityInfo> playerActivityMap;
 
+static bool ultimateHidersRuntimeStarted = false;
+static float ultimateHidersNextLights = 0.f;
+static float ultimateHidersPhantomEnd = 0.f;
+static std::unordered_set<int> ultimateHidersPhantomPlayers;
+
+static void UltimateHidersClearPhantom(bool queueAppear) {
+    if (queueAppear) {
+        for (auto player : GetAllPlayerControl()) {
+            if (player == nullptr || !ultimateHidersPhantomPlayers.count((int)player->fields.PlayerId)) continue;
+            auto data = GetPlayerData(player);
+            if (data != nullptr && !data->fields.Disconnected && !data->fields.IsDead)
+                State.rpcQueue.push(new RpcVanish(player, true));
+        }
+    }
+    ultimateHidersPhantomPlayers.clear();
+    ultimateHidersPhantomEnd = 0.f;
+}
+
+static void UltimateHidersResetRuntime() {
+    UltimateHidersClearPhantom(true);
+    ultimateHidersRuntimeStarted = false;
+    ultimateHidersNextLights = 0.f;
+}
+
+static void UltimateHidersUpdate() {
+    const bool active = State.UltimateHidersMode &&
+        GameOptions().GetGameMode() == GameModes__Enum::HideNSeek;
+    if (!active || !IsHost() || !IsInGame()) {
+        if (ultimateHidersRuntimeStarted) UltimateHidersResetRuntime();
+        return;
+    }
+
+    const float now = Time_get_time(NULL);
+    if (!ultimateHidersRuntimeStarted) {
+        ultimateHidersRuntimeStarted = true;
+        ultimateHidersNextLights = now + (std::max)(State.UltimateHidersLightsInterval, 5.f);
+    }
+
+    if (ultimateHidersPhantomEnd > 0.f && now >= ultimateHidersPhantomEnd)
+        UltimateHidersClearPhantom(true);
+
+    if (now >= ultimateHidersNextLights) {
+        // Electrical sabotage uses the same vanilla update amount as the existing
+        // Green/Red Light mode. Keep the interval host-authoritative.
+        State.rpcQueue.push(new RpcUpdateSystem(SystemTypes__Enum::Electrical, 128));
+        ultimateHidersNextLights = now + (std::max)(State.UltimateHidersLightsInterval, 5.f);
+    }
+}
+
+static void UltimateHidersOnSuccessfulKill(PlayerControl* killer, PlayerControl* victim) {
+    if (!IsHost() || !State.UltimateHidersMode || State.PanicMode ||
+        GameOptions().GetGameMode() != GameModes__Enum::HideNSeek ||
+        killer == nullptr || victim == nullptr) return;
+
+    auto killerData = GetPlayerData(killer);
+    auto victimData = GetPlayerData(victim);
+    if (killerData == nullptr || victimData == nullptr ||
+        !PlayerIsImpostor(killerData) || PlayerIsImpostor(victimData)) return;
+
+    // Do not stack or refresh an effect that is already active.
+    if (ultimateHidersPhantomEnd > Time_get_time(NULL)) return;
+
+    ultimateHidersPhantomPlayers.clear();
+    for (auto player : GetAllPlayerControl()) {
+        if (player == nullptr) continue;
+        auto data = GetPlayerData(player);
+        if (data == nullptr || data->fields.Disconnected || data->fields.IsDead ||
+            PlayerIsImpostor(data)) continue;
+        ultimateHidersPhantomPlayers.insert((int)player->fields.PlayerId);
+        State.rpcQueue.push(new RpcVanish(player));
+    }
+    ultimateHidersPhantomEnd = Time_get_time(NULL) + (std::clamp)(State.UltimateHidersPhantomDuration, 1.f, 20.f);
+}
+
 static bool greenRedLightRuntimeStarted = false;
 static float greenRedLightNextPhase = 0.f;
 static float greenRedLightShortSabotageEnd = 0.f;
@@ -301,6 +375,9 @@ void dPlayerControl_FixedUpdate(PlayerControl* __this, MethodInfo* method) {
 
             if (__this == *Game::pLocalPlayer && IsHost())
                 GreenRedLightUpdate();
+
+            if (__this == *Game::pLocalPlayer && IsHost())
+                UltimateHidersUpdate();
 
             if (Object_1_IsNull((Object_1*)__this->fields.cosmetics)) return;
 
@@ -1294,6 +1371,9 @@ void dPlayerControl_MurderPlayer(PlayerControl* __this, PlayerControl* target, M
         LOG_ERROR("Exception occurred in PlayerControl_MurderPlayer (PlayerControl)");
     }
     PlayerControl_MurderPlayer(__this, target, resultFlags, method);
+
+    if ((static_cast<int32_t>(resultFlags) & static_cast<int32_t>(MurderResultFlags__Enum::Succeeded)) != 0)
+        UltimateHidersOnSuccessfulKill(__this, target);
 
     // Shape N' Shift: after a confirmed Hide and Seek kill, disguise the seeker
     // as a random living player. The host performs the vanilla shapeshift RPC.
