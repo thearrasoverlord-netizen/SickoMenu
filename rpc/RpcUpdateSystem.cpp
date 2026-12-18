@@ -18,6 +18,6 @@ RpcUpdateSystem::RpcUpdateSystem(SystemTypes__Enum selectedSystem, uint32_t amou
 
 void RpcUpdateSystem::Process()
 {
-	if (IsHost() && !State.PanicMode && (State.DisableSabotages || (State.BattleRoyale || State.TaskSpeedrun))) return;
+	if (IsHost() && !State.PanicMode && ((State.DisableSabotages && !State.UltimateHidersMode) || (State.BattleRoyale || State.TaskSpeedrun))) return;
 	ShipStatus_RpcUpdateSystem(*Game::pShipStatus, this->selectedSystem, this->amount, NULL);
 }
