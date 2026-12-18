@@ -631,6 +631,15 @@ namespace HostTab {
                         State.Save();
                     }
 
+                    if (State.UltimateHidersMode) {
+                        ImGui::SetNextItemWidth(150 * State.dpiScale);
+                        if (ImGui::InputFloat("Phantom Effect Duration", &State.UltimateHidersPhantomDuration, 0.5f, 1.f, "%.1f s"))
+                            State.UltimateHidersPhantomDuration = std::clamp(State.UltimateHidersPhantomDuration, 1.f, 20.f);
+                        ImGui::SetNextItemWidth(150 * State.dpiScale);
+                        if (ImGui::InputFloat("Lights Sabotage Interval", &State.UltimateHidersLightsInterval, 1.f, 5.f, "%.1f s"))
+                            State.UltimateHidersLightsInterval = std::clamp(State.UltimateHidersLightsInterval, 5.f, 120.f);
+                    }
+
                     if (ToggleButton("End Game After Duration", &State.UseGameModeDuration)) {
                         State.Save();
                     }
